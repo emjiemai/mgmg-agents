@@ -194,15 +194,10 @@ reads it every morning at 07:30 (or now with Admin `/vazifalar`) and keeps every
 Everything else is plain text: the Director writes a task or a question, an
 employee writes their report or asks the work AI.
 
-**AIPRO — procurement agent** (2026-11-24, spec 38, **off** until `AIPRO_ENABLED=true`): `/xarid` → send the
-supplier's order as `.xlsx` (columns found by name: «Артикул / SKU / Код» and «Количество / Qty / Миқдор» at least)
-→ pick the supplier, company, target date (and currency if the file has none) → a six-sheet workbook back: every line
-BUY / ADJUST / WAIT / DO NOT ORDER / HOLD with the quantity, reason and evidence; the supplier's other items running
-short apart. The Director gets ✅ Тасдиқлаш / ❌ Рад этиш (✅ re-checks on fresh data first; nothing is ordered or
-paid — the approval is only recorded). Open analyses are re-checked whenever SAP pushes new data (every 10 min loop)
-and come back if a decision moved. Policy values, the supplier-code map and verified customer deposits are SQL rows
-for now (`aipro_policy`, `aipro_sku_map`, `aipro_deposits`). **Before switching on: the owner's decision #4 in
-`docs/plans/2026-11-09-new-specs-plan.md` (AIPRO as the exception to «never advise what to buy», and who sees it).**
+**AIPRO — procurement agent: its own service since 2026-11-28** (repo **emjiemai/AIPRO**, Render `aipro-api` +
+`aipro-db`, its own Telegram bot). It reads SAP data and who is who from mgmg-db as `aipro_reader` — read-only,
+through `aipro_feed` functions only (that repo's `scripts/mgmg_reader.sql`, run once here like OMAI's). Nothing of
+it runs in this repo any more; `/xarid` in OPS Manager Bot is gone.
 
 **Emergency stop:** `BOTS_FROZEN=true` in `mgmg-shared` → both bots and every
 cron job stop sending. Each agent also has its own `*_ENABLED` switch.
@@ -279,7 +274,6 @@ Every setting with its meaning is in **`.env.example`**; the defaults are in
 | CEO brief | `COMPANY_VISION`, `COMPANY_MISSION` (the owner's own words, shown at the top of the 08:00 brief; empty = hidden); `AR_PAYMENT_DAYS` (30 — days to pay when SAP has no payment terms, for «муддати ўтгани») |
 | Cheques | `CHEQUE_READER_ENABLED` (true), `CHEQUE_RECIPIENT_ROLES` (`buxgalteriya`; comma-separated role slugs) |
 | Morning package | `MORNING_DIGEST_ENABLED` (true — the report calendar, sales in detail, the reports in full and everyone's actions after the 08:00 brief) |
-| AIPRO (procurement) | `AIPRO_ENABLED` (false), `AIPRO_UPLOAD_ROLES` (empty = the Director only; never `it`), `AIPRO_CASH_ROLES` (`moliya` — who besides the Director gets cash figures in the workbook), `AIPRO_DIGEST_ENABLED` (false — 08:30 items running short, to the Director) |
 | Switches | `DAILY_REPORTS_ENABLED`, `TASK_TRACKER_ENABLED`, `PERMISSIONS_ENABLED`, `LEAD_HANDOUT_ENABLED`, `TEAM_CHEER_ENABLED`, `FEEDBACK_ENABLED`, `BOTS_FROZEN` |
 | Other | `PERMISSION_APPROVAL_TIERS` (payment limits), `PUBLIC_BASE_URL` (address on the QR codes — `/f` is already printed, never move it), `DB_VIEWER_PASSWORD` |
 | Backups | `BACKUP_SECRET` (the same value goes into `pull-backup.ps1`), `BACKUP_PUBLIC_KEY` (the owner's GnuPG **public** key — never the private one) |
@@ -349,7 +343,6 @@ integrations/
   billz/ onec/ verifix/    BILLZ, 1C, Verifix clients and their rules
   google/ search/ tenders/ Lead Agent's sources and the leads sheet
   garmin/                  leads from the Garmin AI bot
-  procurement/             AIPRO: order Excel in → decisions engine (pure) → workbook out; /xarid flow, 24/7 watch
   backup/                  encrypted pg_dump for the office computer's copy
   reports/                 HTML templates → the brief picture and the PDF reports (fonts bundled)
   ai/ telegram/ common/    OpenRouter, Telegram primitives, config / DB / audit / money / time
@@ -377,6 +370,7 @@ since 2026-10-10. Details are in git history and the specs.
 
 | Date | What changed |
 | ---- | ---- |
+| 2026-11-28 | **AIPRO moved out to its own service** (the owner: «make it separate») — repo **emjiemai/AIPRO**, Render Blueprint `aipro-api` + `aipro-db`, its own Telegram bot, like OMAI. Removed here: `integrations/procurement/`, `/xarid` and the `aip:` buttons in OPS Manager Bot, the 10-minute AIPRO loop in mgmg-api, the `AIPRO_*` settings (delete them from `mgmg-shared`), its selfcheck (now in that repo, 112 checks) and the `aipro_*` tables in `schema.sql` — the tables already in mgmg-db stay, unused and empty (never switched on); drop them by hand once checked. AIPRO reads SAP and people from mgmg-db as `aipro_reader`: run that repo's `scripts/mgmg_reader.sql` here once (functions only, read-only, like `omai_reader`). |
 | 2026-11-27 | **Gateway PC updated — SAP history arrives; OMAI reads open orders.** The 16.11 history tools arrive since today's update (`stock_moves`: receipts, transfers, goods receipts / issues; open sales-order lines; sales lines with salesperson and SAP user names). On mgmg-db a fifth read-only function `omai_feed.sap_orders()` (open order lines, no customer or price; EXECUTE for `omai_reader` only) — defined in OMAI's `scripts/mgmg_reader.sql`. |
 | 2026-11-27 | **SAP push settings in their own file** (`scripts/sap-gateway-push/push-settings.ps1`, from `push-settings.example.ps1`): the gateway token, host and push secret are read from it after the script's defaults, so a newer `push-ar-aging.ps1` replaces the old one as it is; `-Check` says where the settings came from; the real file is git-ignored. One task (runs as SYSTEM, whatever Remote Desktop session is open) serves both backends — OMAI reads mgmg's database. **The gateway PC still has the 29.10 version:** the 4 history tools (16.11) never arrived (`stock_moves` empty). Update bundle with steps: gateway `src/` (history.js, server.js, tools.js, sales-by-date.js), HANA SELECT grants on 9 tables, the script + settings file. |
 | 2026-11-24 | **AIPRO — the procurement agent, stages 1–2, built and switched off** (EMJIEM's «AIPRO AI Procurement Agent Build Specification»; `integrations/procurement/`, spec 38). `/xarid` in OPS Manager Bot: an uploaded supplier order (.xlsx, macros refused, headers by name) is checked line by line against SAP stock (faulty warehouses out), open POs, open customer orders, 90-day sales (out-of-stock days not counted as zero demand), stock history and 1C cash: need = F + U + SS − S − I, day by day (a late receipt can't cover an earlier customer date), MOQ / pack only when there is a need, coverage and shelf-life caps, landed cost, margin, dated cash with cuts (firm orders kept), three scenarios. Every line BUY / ADJUST / WAIT / DO NOT ORDER / HOLD with reason, evidence and confidence; a six-sheet Uzbek Cyrillic workbook; the Director approves (fresh re-check first, one approval per run, exact lines kept — no PO is created). Around the clock: mgmg-api's loop re-checks open analyses after each SAP push and sends them back when a decision moves; optional 08:30 shortage list to the Director; nightly snapshot prune. No AI is used for any figure. New tables `aipro_policy`, `aipro_sku_map`, `aipro_deposits`, `aipro_snapshots`, `aipro_runs`, `aipro_approvals` (closed on /db). Settings `AIPRO_ENABLED` (false), `AIPRO_UPLOAD_ROLES`, `AIPRO_CASH_ROLES`, `AIPRO_DIGEST_ENABLED`. Selfcheck `test_aipro`: 91 checks incl. the spec's worked example and its eight acceptance tests. **To switch on:** the owner's decision #4 (exception to «never advise what to buy»), then `AIPRO_ENABLED=true`; fill supplier lead times / MOQ / freight % in `aipro_policy` and supplier codes in `aipro_sku_map` as they come. |

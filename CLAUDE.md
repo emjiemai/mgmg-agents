@@ -271,6 +271,9 @@ A2, A3, A4, B1, B2, B4, E1, F2 — the Lead Agent, resumed 2026-09-30). Goal:
   memory, closes held messages/files, cancels open tasks, clears data access; `create_employee` on a revoked row
   clears the name (asked again), duties, settings and language. One person's AI questions are answered one at
   a time, each as a reply to its question.
+- **AIPRO (procurement) is its own service since 2026-11-28** (the owner): repo emjiemai/AIPRO, own bot, Render
+  `aipro-api` + `aipro-db`; it reads mgmg-db as `aipro_reader` (`aipro_feed` functions only, like OMAI's
+  `omai_reader`). Don't build it back in here; a new read for it = a new `aipro_feed` function in that repo.
 - Signatures on the SOP permission form are by hand; never use Telegram profile names.
 - In-house CRM, amoCRM, MS Planner/Teams: not used (removed).
 - **IT sees no company figures** (the Director's order of 07.10.2026, «Маълумотларга кириш

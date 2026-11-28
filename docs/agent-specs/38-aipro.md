@@ -1,5 +1,9 @@
 # 38 — AIPRO, the procurement agent (2026-11-24)
 
+> **Moved 2026-11-28:** AIPRO is its own service now — repo **emjiemai/AIPRO** (own Telegram bot, Render `aipro-api`
+> + `aipro-db`; SAP data and people read from mgmg-db as `aipro_reader`). The current spec is that repo's
+> `docs/spec.md`; this page is kept as it was when AIPRO lived here.
+
 **Why:** EMJIEM's build specification «AIPRO AI Procurement Agent» (`D:\MGM\_TEXNIK_TOPSHIRIQ\AIPRO_AI_Procurement_Agent_Build_Specification_EN.docx`,
 references checked 06.11.2026): recommend what to buy, what to avoid, how much, from whom and when — from demand,
 stock, incoming supply, customer orders, profitability, logistics and cash — with evidence, a calculated quantity and
