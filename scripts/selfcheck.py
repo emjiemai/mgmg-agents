@@ -15631,6 +15631,16 @@ def test_sap_history_1116() -> None:
                and "if ($PSScriptRoot) {" in script and "Settings read from: $SettingsFrom" in script
                and all(f"${v} = " in example for v in ("GatewayUrl", "GatewayToken", "MgmgApiHost", "PushSecret"))
                and "scripts/sap-gateway-push/push-settings.ps1" in (root / ".gitignore").read_text(encoding="utf-8"))
+    # 01.12: check-push.ps1 — checks the task really runs; read-only, prints no secret
+    import re as _re
+    chk = (root / "scripts" / "sap-gateway-push" / "check-push.ps1").read_text(encoding="utf-8")
+    check_true("check-push.ps1: read-only (no task / process / file changes, no push), no token printed, braces match",
+               not _re.search(r"(?i)\b(Register|Unregister|Set|Enable|Disable|Start|Stop|Remove|New)-ScheduledTask|"
+                              r"Stop-Process|Remove-Item|Set-Content|Out-File|/webhooks/", chk)
+               and "Get-ScheduledTaskInfo" in chk and "Get-WinEvent" in chk and "SessionId" in chk
+               and not _re.search(r"(Say|Good|Bad|Write-Host)[^\n]*\$GatewayToken", chk)
+               and chk.count("{") == chk.count("}") and chk.count("(") == chk.count(")")
+               and not _re.search(r'"[^"\n]*\$[A-Za-z]+:[^"\n]*"', chk.replace("$env:", "")))
     # 23.11: OMAI (separate warehouse service) can get the stock kinds too — off until $OmaiHost is filled in, its
     # failures never counted against this push
     omai_part = script[script.index("(Test-Filled $OmaiHost)"):script.index("# ---------------------------------------------------------- today's tools")]

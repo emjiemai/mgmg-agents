@@ -92,3 +92,18 @@ check only sees what the last push carried.
   only write SAP snapshot rows (`ar_aging_snapshots`, `sap_gateway_snapshots`).
 - The token sits in this file on that machine, like the gateway's own
   `.env`: keep the folder readable only by the account that runs the task.
+
+## Is it really running? — `check-push.ps1` (2026-12-01)
+
+Read-only check on the gateway computer (changes nothing, pushes nothing, prints no secret):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\mgmg-push\check-push.ps1
+```
+
+It shows: the task «MGMG SAP push» (enabled, runs as SYSTEM, last run, result, next run); other tasks that also run
+the script (double pushes); the finished runs of the last 6 hours with the gap between them (needs Task Scheduler
+history on); the gateway's `node` process and **which Windows session it runs in** — a gateway started by hand in a
+Remote Desktop window stops when that session is *signed out* (closing the window with X only disconnects, that's
+fine); whether the gateway and the Command Center answer. It ends with OK or a list of what to fix.
+
