@@ -25,7 +25,7 @@ from integrations.common.config import settings
 from integrations.common.db import log_action
 from integrations.common.logging_setup import setup_logging
 from integrations.common.timeutil import now_local, today_local
-from integrations.org_bot import data_access, kpi, store
+from integrations.org_bot import data_access, kpi, omai_access, store
 from integrations.org_bot.roles import DIRECTOR_ROLE, ROLE_LABELS, ROLE_SLUGS, ROLES
 from integrations.telegram import menus
 from integrations.telegram.bot import TelegramBot, TelegramError, escape
@@ -758,6 +758,7 @@ def employee_card(emp: dict[str, Any], note: str = "") -> tuple[str, dict[str, A
         lines.append(data_access.card_line(emp))
         if is_team_manager(emp):  # 12.11: who gets the escalation ladder's step when he isn't at work
             lines.append(f"Ўринбосар: {escape(emp.get('deputy_name') or ('белгиланган' if emp.get('deputy_employee_id') else 'йўқ'))}")
+    lines.append(omai_access.card_line(emp))  # the warehouse manager's own bot (2026-12-02)
     if note:
         lines += ["", note]
     employee_id = emp["id"]
@@ -803,6 +804,8 @@ def employee_card(emp: dict[str, Any], note: str = "") -> tuple[str, dict[str, A
         # A department manager's deputy (2026-11-12): one of his team; the Director is told of each change.
         if is_team_manager(emp):
             rows.append([{"text": "👥 Ўринбосар", "callback_data": f"dep:{employee_id}"}])
+    # OMAI, the warehouse manager (separate service, own bot): the person's role there (omai_access.py, 2026-12-02).
+    rows.append([omai_access.card_button(emp)])
     rows += [
         [{"text": "🗑 Ўчириш", "callback_data": f"rmask:{employee_id}"}],
         [{"text": "← Рўйхат", "callback_data": "emplist:all"}],
@@ -855,8 +858,8 @@ async def _with_deputy(emp: dict[str, Any]) -> dict[str, Any]:
     return {**emp, "deputy_name": _person_name(deputy)} if deputy else emp
 
 
-async def _tell_director_text(text: str, run_id: uuid.UUID) -> None:
-    """A plain notice to every active Director in OPS Manager Bot; never fatal."""
+async def _tell_director_text(text: str, run_id: uuid.UUID, keyboard: dict[str, Any] | None = None) -> None:
+    """A notice to every active Director in OPS Manager Bot (with buttons when given); never fatal."""
     try:
         directors = await store.active_employees_by_role(DIRECTOR_ROLE)
         async with TelegramBot(
@@ -864,7 +867,7 @@ async def _tell_director_text(text: str, run_id: uuid.UUID) -> None:
         ) as bot:
             for director in directors:
                 try:
-                    await bot.send_message(text, chat_id=str(director["telegram_user_id"]))
+                    await bot.send_message(text, chat_id=str(director["telegram_user_id"]), reply_markup=keyboard)
                 except TelegramError as exc:
                     log.warning("Could not tell the Director: {}", type(exc).__name__)
     except Exception as exc:  # noqa: BLE001 — the change itself already happened
@@ -1319,6 +1322,7 @@ async def _tell_employee(telegram_user_id: int, text: str, run_id: uuid.UUID) ->
 EMPLOYEE_ACTIONS = (
     "emp", "emplist", "rename", "rerole", "cr", "rmask", "nameok", "nameno", "wsat", "wsun", "addr", "aich", "chof",
     "rpof", "lng", "dacc", "dep", "dps", "wd0", "wd1", "wd2", "wd3", "wd4", "wd5", "wd6",
+    "omai", "omr", "oml",
 )
 
 
@@ -1353,6 +1357,17 @@ async def _handle_employee_action(
         if system not in data_access.SYSTEMS:
             await _answer(query_id, "Номаълум тизим")
             return "unrecognized"
+    omai_role: str | None = None
+    omai_whs: str | None = None
+    if action in ("omr", "oml"):  # "<short>:<id>" / "<short>:<SAP warehouse>:<id>" (omai_access.py)
+        short, _, rest = target.partition(":")
+        if short not in omai_access.SHORT:
+            await _answer(query_id, "Номаълум роль")
+            return "unrecognized"
+        omai_role = omai_access.SHORT[short]
+        employee_id = rest
+        if action == "oml":
+            omai_whs, _, employee_id = rest.rpartition(":")
 
     employee = await store.get_employee(employee_id)
     if employee is None or employee["status"] != "active":
@@ -1489,6 +1504,30 @@ async def _handle_employee_action(
         name = (employee.get("full_name") or "").strip() or employee["display_name"]
         await _tell_employee(employee["telegram_user_id"], "❌ Админ исм ўзгартириш сўровингизни рад этди.", run_id)
         await _edit(callback, f"❌ Рад этилди — {escape(name)}", {"inline_keyboard": []}, run_id)
+    elif action == "omai":
+        text, keyboard = omai_access.picker_view(employee)
+        await _edit(callback, text, keyboard, run_id)
+    elif action == "omr" and omai_role in omai_access.LOCATION_ROLES:
+        text, keyboard = omai_access.location_view(employee, omai_role, await store.sap_warehouses())
+        await _edit(callback, text, keyboard, run_id)
+    elif action in ("omr", "oml"):
+        updated = await store.set_omai(employee_id, omai_role or None, omai_whs, decided_by)
+        if updated is None:
+            await _answer(query_id, "Ходим топилмади")
+            return "not_found"
+        notice = omai_access.director_notice(employee, updated, decided_by)
+        note = f"🏬 OMAI: {escape(omai_access.label(updated))}." + (" Директорга хабар берилди." if notice else "")
+        text, keyboard = employee_card(await _with_deputy(updated), note)
+        await _edit(callback, text, keyboard, run_id)
+        if notice:
+            await _tell_director_text(notice[0], run_id, notice[1])
+        if omai_access.effective(employee)[:2] != omai_access.effective(updated)[:2]:
+            await _tell_employee(updated["telegram_user_id"], omai_access.employee_notice(updated), run_id)
+        await log_action(
+            agent=AGENT, action="omai_role_changed", target_system="postgres", status="success", run_id=run_id,
+            target_ref=employee_id, mode="write",
+            payload={"by": decided_by, "role": omai_access.effective(updated)[0] or "none"},
+        )
     elif action == "cr":
         changed = await store.change_employee_role(employee_id, role_slug, decided_by)
         if changed is None:

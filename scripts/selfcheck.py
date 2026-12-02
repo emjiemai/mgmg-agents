@@ -100,7 +100,7 @@ def latin_words(text: str, allow: set[str] | None = None) -> list[str]:
     import re
 
     allowed = {"CEO", "IT", "KPI", "SAP", "CRM", "HR", "AI", "QR", "Garmin", "Londry", "EMJ", "SOP", "ADM", "OPS", "Admin", "Bot", "Verifix",
-               "Billz", "C"}  # brands; "C" is 1C's
+               "Billz", "C", "OMAI"}  # brands; "C" is 1C's; OMAI = the warehouse manager's own bot (02.12)
     allowed |= allow or set()
     # Telegram commands (/ismlar, /bekor) can only be Latin.
     plain = re.sub(r"/[a-z_]+", " ", re.sub(r"<[^>]+>", " ", text))
@@ -14979,6 +14979,63 @@ def test_night_fixes_1120() -> None:
                < inspect_source(vx.VerifixClient._list).index("audited("))
 
 
+def test_omai_access_1202() -> None:
+    """02.12.2026 (the owner: «we have admin panel, we are gonna use it from there»): OMAI, the warehouse manager (its
+    own service and bot), takes its people from here — the admin sets each person's OMAI role on /xodimlar; no OMAI
+    logins, PINs or web admin page. Approving roles → the Director is told with ⛔; removal clears it."""
+    print("OMAI roles on /xodimlar (02.12.2026)")
+    import uuid as _uuid
+
+    from integrations.org_bot import admin, omai_access as oa
+
+    root = Path(__file__).resolve().parents[1]
+    eid = str(_uuid.uuid4())
+
+    def emp(role, omai=None, loc=None, status="active"):
+        return {"id": eid, "role": role, "status": status, "omai_role": omai, "omai_location": loc,
+                "full_name": "Синов Ходим", "display_name": "t"}
+
+    check("Director → раҳбар by default", oa.effective(emp("operatsion_direktor")), ("owner", None, True))
+    check("Омбор → омборчи at 01 by default", oa.effective(emp("ombor")), ("staff", "01", True))
+    check("IT → IT by default", oa.effective(emp("it")), ("it", None, True))
+    check("anyone else: no OMAI until the admin gives a role", oa.effective(emp("garmin_sotuv"))[0], None)
+    check("explicit custodian keeps its warehouse", oa.effective(emp("garmin_sotuv", "custodian", "G.A._01")),
+          ("custodian", "G.A._01", False))
+    check("'none' = no OMAI even for the Director", oa.effective(emp("operatsion_direktor", "none"))[0], None)
+    check("a checker has no warehouse", oa.effective(emp("it", "checker", "01"))[:2], ("checker", None))
+    check("removed person: nothing", oa.effective(emp("ombor", status="revoked"))[0], None)
+
+    _t, picker = oa.picker_view(emp("ombor"))
+    _t, places = oa.location_view(emp("ombor"), "custodian", [("G.A._01", "Garmin Abay"), ("01", "Asosiy")])
+    datas = [b["callback_data"] for row in picker["inline_keyboard"] + places["inline_keyboard"] for b in row]
+    datas.append(oa.card_button(emp("ombor"))["callback_data"])
+    check_true("every OMAI button's callback data fits Telegram's 64 bytes",
+               all(len(d.encode()) <= 64 for d in datas) and "oml:cu:G.A._01:" + eid in datas)
+
+    given = oa.director_notice(emp("garmin_manager"), emp("garmin_manager", "manager"), "admin")
+    taken = oa.director_notice(emp("garmin_manager", "manager"), emp("garmin_manager", "staff", "04"), "admin")
+    check_true("approving role given → the Director is told with ⛔; taken → told without; other changes → nothing",
+               given and given[1]["inline_keyboard"][0][0]["callback_data"] == f"omx:{eid}" and taken and taken[1] is None
+               and oa.director_notice(emp("garmin_sotuv"), emp("garmin_sotuv", "custodian", "04"), "admin") is None)
+    check_true("the person is pointed to OMAI's bot", "@mgmomaibot" in oa.employee_notice(emp("ombor")))
+
+    schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    store_src = (root / "integrations" / "org_bot" / "store.py").read_text(encoding="utf-8")
+    ops_src = (root / "integrations" / "org_bot" / "ops_manager.py").read_text(encoding="utf-8")
+    check_true("schema: omai_role / omai_location with a check; 'omai' allowed in employee_changes",
+               "ADD COLUMN IF NOT EXISTS omai_role TEXT" in schema and "employees_omai_role_check" in schema
+               and "'deputy', 'omai'));" in schema)
+    check_true("removal and re-registration clear the OMAI role",
+               "omai_role = NULL" in store_src and "omai_role = CASE WHEN employees.status = 'revoked' THEN NULL" in store_src)
+    check_true("Admin Bot handles the OMAI buttons; the Director's ⛔ is handled in OPS Manager Bot",
+               {"omai", "omr", "oml"} <= set(admin.EMPLOYEE_ACTIONS) and 'prefix == "omx"' in ops_src
+               and "async def _handle_omai_close" in ops_src)
+    _text, card = admin.employee_card({**emp("ombor"), "telegram_username": None, "display_name": "t"})
+    check_true("the /xodimlar card shows the OMAI line and button",
+               "OMAI (омбор): омборчи · 01 (ролига кўра)" in _text
+               and any(b["callback_data"] == f"omai:{eid}" for row in card["inline_keyboard"] for b in row))
+
+
 def test_onec_kept_lists_1120() -> None:
     """20.11.2026 14:18 («1Cdan to'liq hisobot» after the deploy): each 1C tool call read the chart and the name
     catalogs again, and one catalog read hung ~60 s three times — the turnover part ran out of its 90 s. The chart and
@@ -16217,6 +16274,7 @@ def main() -> int:
         test_garmin_screens_and_digest_1119,
         test_night_fixes_1120,
         test_onec_kept_lists_1120,
+        test_omai_access_1202,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

@@ -274,6 +274,11 @@ A2, A3, A4, B1, B2, B4, E1, F2 — the Lead Agent, resumed 2026-09-30). Goal:
 - **AIPRO (procurement) is its own service since 2026-11-28** (the owner): repo emjiemai/AIPRO, own bot, Render
   `aipro-api` + `aipro-db`; it reads mgmg-db as `aipro_reader` (`aipro_feed` functions only, like OMAI's
   `omai_reader`). Don't build it back in here; a new read for it = a new `aipro_feed` function in that repo.
+- **OMAI (warehouse manager) is its own service too** (repo emjiemai/OMAI, bot @mgmomaibot, Render `omai-api` +
+  `omai-db`); it reads mgmg-db as `omai_reader` (`omai_feed` functions in that repo's `scripts/mgmg_reader.sql`).
+  **02.12: its people come from here** — Admin Bot /xodimlar → 🏬 OMAI sets `employees.omai_role` / `omai_location`
+  (`omai_access.py`; NULL = by role: Director → owner, Омбор → staff at 01, IT → it); OMAI has no logins, PINs or web
+  admin page. Approving roles → the Director is told with ⛔ (`omx:`).
 - Signatures on the SOP permission form are by hand; never use Telegram profile names.
 - In-house CRM, amoCRM, MS Planner/Teams: not used (removed).
 - **IT sees no company figures** (the Director's order of 07.10.2026, «Маълумотларга кириш

@@ -212,6 +212,9 @@ class Settings(BaseSettings):
     # degrades to a known-good model instead of failing the reply.
     ops_manager_bot_model: str = "google/gemini-3.8-flash"
     ops_manager_bot_fallback_models: str = "google/gemini-3.7-flash"
+    # OMAI, the warehouse manager (separate service, own bot): the bot people are pointed to when the admin gives them
+    # an OMAI role on /xodimlar (org_bot/omai_access.py, 2026-12-02).
+    omai_bot_username: str = "mgmomaibot"
     # The Director's analyst (2026-10-07, org_bot/analyst.py): a question is
     # answered by the AI looking things up itself in SAP, 1C, BILLZ, Verifix
     # and the bot's own data — read-only tools only. Off = the old one-source

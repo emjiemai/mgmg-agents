@@ -404,6 +404,8 @@ async def _handle_callback(callback: dict[str, Any], run_id: uuid.UUID, backgrou
         return await _handle_clarification(rest, callback, run_id, background)
     if prefix == "dax":
         return await _handle_data_access_close(rest, callback, run_id)
+    if prefix == "omx":  # the Director's ⛔ under an OMAI approving-role notice (omai_access.py, 2026-12-02)
+        return await _handle_omai_close(rest, callback, run_id)
     if prefix == "fp":
         return await _handle_file_purpose(rest, callback, run_id, background)
     if prefix == "fpt":
@@ -1661,6 +1663,43 @@ async def _handle_data_access_close(employee_id: str, callback: dict[str, Any], 
     await log_action(agent=AGENT, action="data_access_closed", target_system="postgres", status="success",
                      run_id=run_id, target_ref=employee_id, mode="write", payload={"by": "director"})
     return "data_access_closed"
+
+
+async def _handle_omai_close(employee_id: str, callback: dict[str, Any], run_id: uuid.UUID) -> str:
+    """The Director's ⛔ under an OMAI notice: that person gets no OMAI access (the admin may give a non-approving
+    role again)."""
+    from integrations.org_bot import omai_access
+
+    query_id = callback.get("id", "")
+    clicker_id = (callback.get("from") or {}).get("id")
+    clicker = await store.get_employee_by_telegram_id(clicker_id) if clicker_id else None
+    if clicker is None or clicker.get("role") != DIRECTOR_ROLE or clicker.get("status") != "active":
+        await _answer(query_id, "Фақат Директор")
+        return "unrecognized"
+    before = await store.get_employee(employee_id)
+    if before is None or omai_access.effective(before)[0] not in omai_access.APPROVERS:
+        await _answer(query_id, "Аллақачон олиб ташланган")
+        return "omai_already_closed"
+    closed = await store.set_omai(employee_id, "none", None, f"director:{clicker_id}")
+    if closed is None:
+        await _answer(query_id, "Ходим топилмади")
+        return "not_found"
+    await _answer(query_id, "OK")
+    who = escape(omai_access.person(closed))
+    message = callback.get("message") or {}
+    if message.get("message_id") and message.get("chat", {}).get("id"):
+        async with TelegramBot(
+            agent=AGENT, run_id=run_id, bot_token=settings.ops_manager_bot_telegram_bot_token.get_secret_value()
+        ) as bot:
+            await bot._edit_message(  # noqa: SLF001 — same-package reuse of a generic edit helper
+                chat_id=str(message["chat"]["id"]), message_id=message["message_id"],
+                text=f"🏬 {who}: OMAI'даги роли <b>олиб ташланди</b>.", reply_markup={"inline_keyboard": []},
+            )
+    await _reply(closed["telegram_user_id"], run_id, omai_access.employee_notice(closed))
+    await admin.tell_admin(f"🏬 Директор {who} учун OMAI ролини олиб ташлади.", run_id)
+    await log_action(agent=AGENT, action="omai_role_closed", target_system="postgres", status="success",
+                     run_id=run_id, target_ref=employee_id, mode="write", payload={"by": "director"})
+    return "omai_role_closed"
 
 
 async def _request_name_change(employee: dict[str, Any], run_id: uuid.UUID) -> str:

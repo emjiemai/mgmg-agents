@@ -82,6 +82,20 @@ rounds — never the question or a figure. IT's technical report shows only
 how many people have access. The chat memory (`ai_chat_turns`, one day) is
 the same as the work AI's and is not in `/db`.
 
+## OMAI roles (2026-12-02)
+
+OMAI, the warehouse manager (separate service emjiemai/OMAI, its own bot @mgmomaibot and database), has no logins,
+PINs or web admin page of its own: it reads the people from here through the read-only `omai_feed.people()`
+(Telegram id, name, role, status, ака/опа, work days, OMAI role). The admin sets the OMAI role on the /xodimlar card:
+**🏬 OMAI: …** → омборчи / дўкон масъули (then the SAP warehouse they work at), текширувчи, менежер, бухгалтер,
+раҳбар, IT, «↺ Ролига кўра» (clear) or «⛔ OMAI'сиз». Stored in `employees.omai_role` / `omai_location`; logged in
+`employee_changes` (field `omai`). Not set = by role: the Director → раҳбар, Омбор → омборчи at 01, IT → IT; anyone
+else has no OMAI access. Giving or taking an approving role (менежер, бухгалтер, раҳбар — they approve stock
+corrections and see values in OMAI) tells the Director in OPS Manager Bot, with **⛔ Олиб ташлаш** (→ `'none'`). The
+person is told in OPS Manager Bot and pointed to @mgmomaibot. Removal and re-registration clear it.
+Code: `integrations/org_bot/omai_access.py`, `store.set_omai`, `store.sap_warehouses`; selfcheck
+`test_omai_access_1202`.
+
 ## Tests
 
 `scripts/selfcheck.py`, `test_data_access`: who can be given access, the

@@ -824,7 +824,7 @@ ALTER TABLE employee_changes DROP CONSTRAINT IF EXISTS employee_changes_field_ch
 -- the press and the toggle flipped back and forth.
 ALTER TABLE employee_changes ADD CONSTRAINT employee_changes_field_check
     CHECK (field IN ('full_name', 'role', 'workdays', 'address_form', 'ai_chat', 'cheer', 'reports',
-                     'data_access', 'lang', 'deputy'));
+                     'data_access', 'lang', 'deputy', 'omai'));
 
 -- Who also works at the weekend (set by the admin on the /xodimlar card).
 -- Everyone works Monday–Friday; on Saturday/Sunday only these are asked for
@@ -1193,6 +1193,16 @@ ALTER TABLE employees ADD COLUMN IF NOT EXISTS data_access TEXT[] NOT NULL DEFAU
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'uz';
 -- 2026-11-04: Telegram said "bot was blocked by the user" (OPS Manager Bot); cleared when they write again.
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS bot_blocked_at TIMESTAMPTZ;
+-- OMAI, the warehouse manager (separate service emjiemai/OMAI, 2026-12-02): the admin sets a person's OMAI role on the
+-- /xodimlar card (org_bot/omai_access.py). NULL = by their role here (Director → owner, Омбор → staff at 01, IT → it),
+-- 'none' = no OMAI access; omai_location = the SAP warehouse (WhsCode) of a staff / custodian. OMAI reads these
+-- through omai_feed.people() (emjiemai/OMAI scripts/mgmg_reader.sql) — read-only.
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS omai_role TEXT;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS omai_location TEXT;
+ALTER TABLE employees DROP CONSTRAINT IF EXISTS employees_omai_role_check;
+ALTER TABLE employees ADD CONSTRAINT employees_omai_role_check
+    CHECK (omai_role IS NULL OR omai_role IN ('staff', 'custodian', 'checker', 'manager', 'accountant', 'owner', 'it',
+                                              'none'));
 -- A department manager's deputy (2026-11-12, Admin Bot /xodimlar 👥, TEAM_OF manager roles only; the deputy is one of
 -- his team): gets the escalation ladder's step when the manager isn't at work that day. The Director is told of
 -- every change. Names only — structure, no figures.

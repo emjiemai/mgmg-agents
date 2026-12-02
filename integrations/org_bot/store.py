@@ -305,6 +305,8 @@ async def create_employee(
                 works_sunday = employees.works_sunday AND employees.status <> 'revoked',
                 work_days = CASE WHEN employees.status = 'revoked' THEN NULL ELSE employees.work_days END,
                 data_access = CASE WHEN employees.status = 'revoked' THEN '{}' ELSE employees.data_access END,
+                omai_role = CASE WHEN employees.status = 'revoked' THEN NULL ELSE employees.omai_role END,
+                omai_location = CASE WHEN employees.status = 'revoked' THEN NULL ELSE employees.omai_location END,
                 revoked_at = NULL, revoked_by = NULL
         RETURNING *
         """,
@@ -353,7 +355,8 @@ async def revoke_employee(employee_id: str, revoked_by: str) -> dict[str, Any] |
     row = await fetch_one(
         """
         UPDATE employees
-        SET status = 'revoked', revoked_at = now(), revoked_by = %s, data_access = '{}'
+        SET status = 'revoked', revoked_at = now(), revoked_by = %s, data_access = '{}', omai_role = NULL,
+            omai_location = NULL
         WHERE id = %s AND status = 'active'
         RETURNING *
         """,
@@ -3192,6 +3195,39 @@ async def clear_data_access(employee_id: str, changed_by: str) -> dict[str, Any]
         await log_employee_change(employee_id, "data_access", ",".join(sorted((before or {}).get("data_access") or [])),
                                   "", changed_by)
     return after
+
+
+async def set_omai(employee_id: str, role: str | None, location: str | None, changed_by: str) -> dict[str, Any] | None:
+    """A person's OMAI role (omai_access.py): None = by their role here, 'none' = no OMAI, else OMAI's role code (with
+    the SAP warehouse for staff / custodian); logged. None if they aren't active."""
+    from integrations.org_bot.omai_access import LOCATION_ROLES, ROLES  # local: omai_access imports nothing from here
+
+    if role is not None and role != "none" and role not in ROLES:
+        return None
+    location = (location or "").strip()[:20] or None if role in LOCATION_ROLES else None
+    before = await fetch_one("SELECT omai_role, omai_location FROM employees WHERE id = %s", (employee_id,))
+    after = await fetch_one(
+        "UPDATE employees SET omai_role = %s, omai_location = %s WHERE id = %s AND status = 'active' RETURNING *",
+        (role, location, employee_id),
+    )
+    if after is not None:
+        old = "/".join(x for x in ((before or {}).get("omai_role"), (before or {}).get("omai_location")) if x) or None
+        new = "/".join(x for x in (role, location) if x) or None
+        await log_employee_change(employee_id, "omai", old, new, changed_by)
+    return after
+
+
+async def sap_warehouses() -> list[tuple[str, str]]:
+    """SAP's warehouses (code, name) from the latest gateway push — the OMAI warehouse picker on /xodimlar."""
+    rows = await fetch_all(
+        "SELECT DISTINCT raw->>'WhsCode' AS code, raw->>'WhsName' AS name FROM v_sap_gateway_latest "
+        "WHERE tool = 'warehouses' AND coalesce(raw->>'WhsCode', '') <> '' AND coalesce(raw->>'Inactive', 'N') <> 'Y' "
+        "ORDER BY 1"
+    )
+    if not rows:  # no warehouses push yet: the codes that have stock
+        rows = await fetch_all("SELECT DISTINCT whs_code AS code, max(whs_name) AS name FROM stock_history "
+                               "WHERE day = (SELECT max(day) FROM stock_history) GROUP BY 1 ORDER BY 1")
+    return [(str(r["code"]), str(r["name"] or "")) for r in rows]
 
 
 async def toggle_lang(employee_id: str, changed_by: str) -> dict[str, Any] | None:
