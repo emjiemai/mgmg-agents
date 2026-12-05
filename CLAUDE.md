@@ -22,6 +22,10 @@ PC and a laptop — this file is the shared context; chat history is not.
   (newest first) — README is the handover guide for whoever comes next.
 - On Windows, never pipe Cyrillic through stdin heredocs — write patch
   scripts/files with the editor instead.
+- **Documents for the Boss** (monthly IT report etc., 04.12): classic and plain — black on white, serif, ruled
+  tables, no colour tiles, tags or «childish» look; strong wording is fine but **every number real and checkable**
+  (the Boss audits IT and once caught the bot inventing a figure). November's report (PDF + DOCX, 04.12) was built
+  from HTML (WeasyPrint) and docx-js, outside the repo.
 
 ## What this is
 MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
@@ -278,7 +282,9 @@ A2, A3, A4, B1, B2, B4, E1, F2 — the Lead Agent, resumed 2026-09-30). Goal:
   `omai-db`); it reads mgmg-db as `omai_reader` (`omai_feed` functions in that repo's `scripts/mgmg_reader.sql`).
   **02.12: its people come from here** — Admin Bot /xodimlar → 🏬 OMAI sets `employees.omai_role` / `omai_location`
   (`omai_access.py`; NULL = by role: Director → owner, Омбор → staff at 01, IT → it); OMAI has no logins, PINs or web
-  admin page. Approving roles → the Director is told with ⛔ (`omx:`).
+  admin page. Approving roles → the Director is told with ⛔ (`omx:`). Work pages are Telegram Mini App forms (02.12:
+  pick + handover, transfers with blind receipt, returns decided in the bot, goods to a technician, count as Excel);
+  `OPENROUTER_API_KEY` is set on omai-api (checked 05.12), so questions in words go through the AI, not keywords.
 - Signatures on the SOP permission form are by hand; never use Telegram profile names.
 - In-house CRM, amoCRM, MS Planner/Teams: not used (removed).
 - **IT sees no company figures** (the Director's order of 07.10.2026, «Маълумотларга кириш
@@ -310,6 +316,12 @@ A2, A3, A4, B1, B2, B4, E1, F2 — the Lead Agent, resumed 2026-09-30). Goal:
   (`director_clarifications`); never asks "which system?" or for a period.
 
 ## Open items
+- **Plan status (04.12):** code is ahead of `docs/plans/2026-11-09-new-specs-plan.md` (F1 in 4 days vs 6–8, AIPRO
+  ≈ 2 weeks vs 5–6, OMAI ≈ 3 weeks vs 5–7, the Boss's 4-week duties plan built on 02.11). Behind on formal
+  acceptance (`docs/it-instruction-2026-10.md`): Ф0 security is by hand and not done (MFA, the owner as main admin,
+  backup key); Ф2 (А1–А8 each tested 3× and signed, due 05.12) not accepted; the 20-question test has questions
+  (`docs/test-checklist-2026-11-*.md`) but no recorded score. Not started: F2 case register, F3 knowledge store,
+  the phone operator. The owner's decisions still open: server in Uzbekistan, AmoCRM, AIPRO switch-on, Microsoft 365.
 - **Brief vs SAP check (15.10, `docs/sap-data-check-2026-10-15.md`):** the duplicate push task deleted and `sap-gateway/src/` deployed (the owner, 29.10);
   accounting to decide what «касса / банк» counts (today: every class-5000 account incl. 5530/5710/5720) and
   whether «Кечаги сотув» shows so'm by entry date; Garmin bot leads never arrive (check its webhook secret).
@@ -318,7 +330,9 @@ A2, A3, A4, B1, B2, B4, E1, F2 — the Lead Agent, resumed 2026-09-30). Goal:
   on a server in Uzbekistan + masking before AI — **not met today**; AmoCRM; who gets PULSE; n8n or
   this service; Microsoft 365). Three businesses: GARMIN, PRIMUS (B2B equipment), LONDRY
   (self-service laundries, tokens/cash). All links: `docs/links.md`.
-- SAP: push every 30 min as Windows task "MGMG SAP push" (`install-task.ps1`). **27.11:** settings in `push-settings.ps1` beside the script (git-ignored); gateway PC updated the same day — history tools arrive (`stock_moves` filled), sales carry `SlpName` / `UserName`; one task serves both backends (OMAI and AIPRO read mgmg-db). **⚠ No push since 27.11 16:44: the task «MGMG SAP push» is gone from the gateway PC — reinstall with `install-task.ps1` (PowerShell as administrator), then check `Get-ScheduledTaskInfo`.** `check-push.ps1` (01.12) = read-only check of the task, its runs, the gateway's session. The missing columns
+- SAP: push every 30 min as Windows task "MGMG SAP push" (`install-task.ps1`). **27.11:** settings in `push-settings.ps1` beside the script (git-ignored); gateway PC updated the same day — history tools arrive (`stock_moves` filled), sales carry `SlpName` / `UserName`; one task serves both backends (OMAI and AIPRO read mgmg-db). **⚠ No push since 27.11 16:44: the task «MGMG SAP push» is gone from the gateway PC — reinstall with `install-task.ps1` (PowerShell as administrator), then check `Get-ScheduledTaskInfo`.** **Blocked (04.12): the gateway PC's Remote Desktop admin password was changed —
+  waiting for admin access from the Boss; until then the brief's SAP part, the reconcile report, the Billz → SAP check,
+  OMAI and AIPRO all run on 27.11 data.** `check-push.ps1` (01.12) = read-only check of the task, its runs, the gateway's session. The missing columns
   (so'm totals, `SlpName`, `CreateDate`/`CreateTS`, `ObjType`, `CodeBars`, credit notes, entered-late
   sales) and `get_supplier_balances` are written in `sap-gateway/` (2026-10-09); supplier balances
   **arrive** (09.10, every column). An older duplicate Windows task also runs at :17/:47 — delete it. Billz → SAP check is on **trial** (results to the admin) until the owner
