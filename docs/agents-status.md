@@ -115,6 +115,8 @@ Update this file and the tracker (`ЭМЖИЕМ_AI_Агентлар_Трекер
 **Explanations (2026-10-22):** 08:00 after the brief — absent yesterday (Verifix) or report not sent → asked why; answers to the Director as cards (`27-explanations.md`). /grafik 🕘 own start times.
 
 **PULSE (2026-10-22):** the Boss's live dashboard at /pulse (OPS Manager Bot /pulse link): index over sales, tickers, today's tape, people ranked, one person's day (`28-pulse.md`). 2026-10-23: new navy look, dark + white themes; loads fast (parallel reads,
+
+**EMJIEM Hub (2026-12-11):** the owner's own platforms dashboard (copied from his repo bookin into `dashboard/`) runs as the web service `emjiem-hub` in this Blueprint: every platform, its live state, the connections, the day's automations and who sees which system — no figures, HTTP sign-in (`emjiem` + the password Render generated). Not one of the 21 plan agents; spec `39-dashboard.md`.
 shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Report bonus (2026-10-22):** 08:00, Garmin сотув — yesterday's report sent → +1 KPI, missed → politely none (spec 06).

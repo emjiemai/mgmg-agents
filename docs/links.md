@@ -25,6 +25,7 @@ Base address of the service: **https://mgmg-api-eeky.onrender.com** (Render
 | Link | What | Access |
 | ---- | ---- | ---- |
 | `/db` | read-only database viewer: technical tables only (Director's order of 07.10) | HTTP login, `DB_VIEWER_PASSWORD`; off when it isn't set |
+| **https://emjiem-hub.onrender.com** (Render `emjiem-hub`, its own service — the address Render shows; the name was free on 11.12) | EMJIEM Hub: every platform, its live state and how they connect (`dashboard/`, spec 39) | HTTP login `emjiem` + `HUB_PASSWORD` (Render → emjiem-hub → Environment); `/api/health` open |
 
 ## 2a. Backups — the office computer only (secret in the link)
 

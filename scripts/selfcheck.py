@@ -16192,6 +16192,62 @@ def test_task_ladder_fixes_1113() -> None:
     check("every task event has a PULSE label", [e for e in events if e not in pulse_data.TASK_EVENT_LABELS], [])
 
 
+def test_dashboard_hub_1211() -> None:
+    """11.12.2026: the EMJIEM Hub (dashboard/, Rust server + Next.js pages) is the emjiem-hub web service of this
+    Blueprint — its own Docker image, always signed in, no company secret, and a change only to the Hub never
+    restarts mgmg-api. Its catalog may ask only for public addresses and bot names, each declared on the service."""
+    print("EMJIEM Hub web service (dashboard/, 11.12.2026)")
+    import json
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    blueprint = (root / "render.yaml").read_text(encoding="utf-8")
+
+    def service(name: str) -> str:
+        start = blueprint.index(f"    name: {name}\n")
+        ends = [i for i in (blueprint.find("\n  - type:", start), blueprint.find("\n# ---", start)) if i != -1]
+        return blueprint[start:min(ends)]
+
+    hub, api = service("emjiem-hub"), service("mgmg-api")
+    check_true("hub: a Docker web service built from dashboard/",
+               "runtime: docker" in hub and "dockerContext: ./dashboard" in hub
+               and "dockerfilePath: ./dashboard/Dockerfile" in hub)
+    check_true("hub: Render's health check is the one open path, /api/health", "healthCheckPath: /api/health" in hub)
+    check_true("hub: only a change under dashboard/ rebuilds it", "      paths:\n        - dashboard/**" in hub)
+    check_true("hub: sign-in always on — a username and a password Render generates",
+               re.search(r"- key: HUB_USERNAME\n        value: \S+", hub) is not None
+               and "- key: HUB_PASSWORD\n        generateValue: true" in hub)
+    check_true("hub: no company secret reaches it (no mgmg-shared, no database)",
+               "fromGroup" not in hub and "fromDatabase" not in hub)
+    check_true("mgmg-api: a change only in dashboard/ never restarts the bots",
+               "ignoredPaths:\n        - dashboard/**" in api)
+    check_true("mgmg-api's image leaves dashboard/ out",
+               "dashboard/" in (root / ".dockerignore").read_text(encoding="utf-8").split())
+
+    hub_dir = root / "dashboard"
+    platforms = json.loads((hub_dir / "catalog" / "platforms.json").read_text(encoding="utf-8"))["platforms"]
+    ids = [p["id"] for p in platforms]
+    check("hub catalog: platform ids are unique", len(ids), len(set(ids)))
+    check_true("hub catalog: every platform is named in Uzbek, English and Russian",
+               all(all(p["name"].get(lang) for lang in ("uz", "en", "ru")) for p in platforms))
+    used = {p["probe"]["env"] for p in platforms if (p.get("probe") or {}).get("env")}
+    used |= {link["env"] for p in platforms for link in p.get("links", []) if link.get("env")}
+    check_true("hub catalog: it asks only for public addresses and bot names, never a key",
+               bool(used) and all(name.endswith(("_URL", "_USERNAME")) for name in used))
+    check("hub: every address or bot name the catalog uses is declared on the service",
+          sorted(used - set(re.findall(r"- key: (\w+)", hub))), [])
+
+    package = re.search(r'^name = "([^"]+)"', (hub_dir / "Cargo.toml").read_text(encoding="utf-8"), re.M)
+    dockerfile = (hub_dir / "Dockerfile").read_text(encoding="utf-8")
+    check_true("hub: the image runs the binary Cargo builds",
+               package is not None and f"/target/release/{package.group(1)} " in dockerfile
+               and f'CMD ["{package.group(1)}"]' in dockerfile)
+    ci = (root / ".github" / "workflows" / "dashboard.yml").read_text(encoding="utf-8")
+    check_true("hub CI: runs on Hub changes and builds Render's image with the sign-in on",
+               "      - dashboard/**" in ci and "docker build -t emjiem-hub ." in ci and "-u ci:ci-check" in ci)
+
+
 def main() -> int:
     """Run every check.
 
@@ -16275,6 +16331,7 @@ def main() -> int:
         test_night_fixes_1120,
         test_onec_kept_lists_1120,
         test_omai_access_1202,
+        test_dashboard_hub_1211,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

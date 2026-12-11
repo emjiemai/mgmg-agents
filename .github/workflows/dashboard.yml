@@ -1,0 +1,83 @@
+name: Dashboard (EMJIEM Hub)
+
+# The Hub in dashboard/ (Rust server + Next.js pages). Runs only when the Hub changes; the Python side has its own
+# checks (scripts/selfcheck.py). The Docker job builds the same image Render builds for emjiem-hub.
+on:
+  push:
+    branches: [main]
+    paths:
+      - dashboard/**
+      - .github/workflows/dashboard.yml
+  pull_request:
+    paths:
+      - dashboard/**
+      - .github/workflows/dashboard.yml
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: dashboard
+
+jobs:
+  web:
+    name: Pages (Next.js)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: dashboard/web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pages
+          path: dashboard/web/out
+          retention-days: 1
+
+  server:
+    name: Server (Rust)
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pages
+          path: dashboard/web/out
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            dashboard/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('dashboard/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t emjiem-hub .
+      - name: Start it signed-in like Render, and check the gate
+        run: |
+          docker run -d --name hub -p 3000:3000 -e HUB_USERNAME=ci -e HUB_PASSWORD=ci-check emjiem-hub
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:3000/api/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3000/api/health || { docker logs hub; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/uz)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u ci:ci-check http://127.0.0.1:3000/uz)" = 200

@@ -1,0 +1,437 @@
+@import "tailwindcss";
+
+/* EMJIEM Hub — tokens from DESIGN.md (Apple HIG system palette, accessible text variants). */
+
+:root {
+  color-scheme: light;
+  --blue: #007aff;
+  --green: #34c759;
+  --orange: #ff9500;
+  --red: #ff3b30;
+  --yellow: #ffcc00;
+  --gray: #8e8e93;
+  --indigo: #5856d6;
+  --purple: #af52de;
+  --pink: #ff2d55;
+  --teal: #30b0c7;
+  --mint: #00c7be;
+  --cyan: #32ade6;
+  --brown: #a2845e;
+  --graphite: #48484a;
+
+  --tint-text: #0066cc;
+  --tint-fill: #0071e3;
+  --green-text: #1e7b34;
+  --orange-text: #c93400;
+  --red-text: #d70015;
+
+  --label: #000000;
+  --label-2: #6c6c70;
+  --label-3: rgba(60, 60, 67, 0.42);
+  --separator: rgba(60, 60, 67, 0.18);
+  --separator-strong: rgba(60, 60, 67, 0.29);
+  /* secondary text that sits on a fill (search fields, keycaps): label-2 drops under 4.5:1 there */
+  --label-fill: rgba(0, 0, 0, 0.62);
+  --fill: rgba(120, 120, 128, 0.2);
+  --fill-2: rgba(120, 120, 128, 0.16);
+  --fill-3: rgba(118, 118, 128, 0.12);
+  --fill-4: rgba(116, 116, 128, 0.08);
+
+  --ground: #f2f2f7;
+  --surface: #ffffff;
+  --surface-2: #f2f2f7;
+  --chrome: rgba(246, 246, 248, 0.72);
+  --chrome-solid: #f6f6f8;
+  --thick: rgba(255, 255, 255, 0.86);
+  --thick-solid: #ffffff;
+  --scrim: rgba(0, 0, 0, 0.18);
+
+  --elev-1: 0 0 0 0.5px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --elev-2: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 12px 40px rgba(0, 0, 0, 0.16);
+  --shadow-thumb: 0 3px 8px rgba(0, 0, 0, 0.12), 0 3px 1px rgba(0, 0, 0, 0.04);
+  --segment-thumb: #ffffff;
+
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-1: 160ms;
+  --dur-2: 280ms;
+  --dur-3: 420ms;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --blue: #0a84ff;
+  --green: #30d158;
+  --orange: #ff9f0a;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --gray: #8e8e93;
+  --indigo: #5e5ce6;
+  --purple: #bf5af2;
+  --pink: #ff375f;
+  --teal: #40c8e0;
+  --mint: #63e6e2;
+  --cyan: #64d2ff;
+  --brown: #ac8e68;
+  --graphite: #636366;
+  --tint-text: #2997ff;
+  --green-text: #30db5b;
+  --orange-text: #ffb340;
+  --red-text: #ff6961;
+  --label: #ffffff;
+  --label-2: #a2a2a8;
+  --label-3: rgba(235, 235, 245, 0.36);
+  --separator: rgba(84, 84, 88, 0.55);
+  --separator-strong: rgba(84, 84, 88, 0.75);
+  --label-fill: rgba(255, 255, 255, 0.62);
+  --fill: rgba(120, 120, 128, 0.36);
+  --fill-2: rgba(120, 120, 128, 0.32);
+  --fill-3: rgba(118, 118, 128, 0.24);
+  --fill-4: rgba(116, 116, 128, 0.18);
+  --ground: #000000;
+  --surface: #1c1c1e;
+  --surface-2: #2c2c2e;
+  --chrome: rgba(28, 28, 30, 0.72);
+  --chrome-solid: #1c1c1e;
+  --thick: rgba(44, 44, 46, 0.86);
+  --thick-solid: #2c2c2e;
+  --scrim: rgba(0, 0, 0, 0.48);
+  --elev-1: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --elev-2: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 12px 40px rgba(0, 0, 0, 0.6);
+  --segment-thumb: #636366;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    color-scheme: dark;
+    --blue: #0a84ff;
+    --green: #30d158;
+    --orange: #ff9f0a;
+    --red: #ff453a;
+    --yellow: #ffd60a;
+    --gray: #8e8e93;
+    --indigo: #5e5ce6;
+    --purple: #bf5af2;
+    --pink: #ff375f;
+    --teal: #40c8e0;
+    --mint: #63e6e2;
+    --cyan: #64d2ff;
+    --brown: #ac8e68;
+    --graphite: #636366;
+    --tint-text: #2997ff;
+    --green-text: #30db5b;
+    --orange-text: #ffb340;
+    --red-text: #ff6961;
+    --label: #ffffff;
+    --label-2: #a2a2a8;
+    --label-3: rgba(235, 235, 245, 0.36);
+    --separator: rgba(84, 84, 88, 0.55);
+    --separator-strong: rgba(84, 84, 88, 0.75);
+    --label-fill: rgba(255, 255, 255, 0.62);
+  --fill: rgba(120, 120, 128, 0.36);
+    --fill-2: rgba(120, 120, 128, 0.32);
+    --fill-3: rgba(118, 118, 128, 0.24);
+    --fill-4: rgba(116, 116, 128, 0.18);
+    --ground: #000000;
+    --surface: #1c1c1e;
+    --surface-2: #2c2c2e;
+    --chrome: rgba(28, 28, 30, 0.72);
+    --chrome-solid: #1c1c1e;
+    --thick: rgba(44, 44, 46, 0.86);
+    --thick-solid: #2c2c2e;
+    --scrim: rgba(0, 0, 0, 0.48);
+    --elev-1: 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+    --elev-2: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 12px 40px rgba(0, 0, 0, 0.6);
+    --segment-thumb: #636366;
+  }
+}
+
+@theme inline {
+  --color-blue: var(--blue);
+  --color-green: var(--green);
+  --color-orange: var(--orange);
+  --color-red: var(--red);
+  --color-yellow: var(--yellow);
+  --color-gray: var(--gray);
+  --color-indigo: var(--indigo);
+  --color-purple: var(--purple);
+  --color-pink: var(--pink);
+  --color-teal: var(--teal);
+  --color-mint: var(--mint);
+  --color-cyan: var(--cyan);
+  --color-brown: var(--brown);
+  --color-graphite: var(--graphite);
+  --color-tint: var(--tint-text);
+  --color-tint-fill: var(--tint-fill);
+  --color-green-text: var(--green-text);
+  --color-orange-text: var(--orange-text);
+  --color-red-text: var(--red-text);
+  --color-label: var(--label);
+  --color-label-2: var(--label-2);
+  --color-label-fill: var(--label-fill);
+  --color-label-3: var(--label-3);
+  --color-separator: var(--separator);
+  --color-separator-strong: var(--separator-strong);
+  --color-fill: var(--fill);
+  --color-fill-2: var(--fill-2);
+  --color-fill-3: var(--fill-3);
+  --color-fill-4: var(--fill-4);
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --shadow-1: var(--elev-1);
+  --shadow-2: var(--elev-2);
+  --ease-hig: var(--ease);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, "Noto Sans",
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-large-title: 34px;
+  --text-large-title--line-height: 41px;
+  --text-large-title--letter-spacing: -0.4px;
+  --text-large-title--font-weight: 700;
+  --text-title-1: 28px;
+  --text-title-1--line-height: 34px;
+  --text-title-1--letter-spacing: -0.4px;
+  --text-title-1--font-weight: 700;
+  --text-title-2: 22px;
+  --text-title-2--line-height: 28px;
+  --text-title-2--letter-spacing: -0.3px;
+  --text-title-2--font-weight: 700;
+  --text-title-3: 20px;
+  --text-title-3--line-height: 25px;
+  --text-title-3--letter-spacing: -0.2px;
+  --text-title-3--font-weight: 600;
+  --text-headline: 15px;
+  --text-headline--line-height: 20px;
+  --text-headline--letter-spacing: -0.1px;
+  --text-headline--font-weight: 600;
+  --text-body: 15px;
+  --text-body--line-height: 20px;
+  --text-body--letter-spacing: -0.1px;
+  --text-callout: 14px;
+  --text-callout--line-height: 19px;
+  --text-subhead: 13px;
+  --text-subhead--line-height: 18px;
+  --text-footnote: 12px;
+  --text-footnote--line-height: 16px;
+  --text-caption: 11px;
+  --text-caption--line-height: 13px;
+  --text-caption--letter-spacing: 0.1px;
+
+  --radius-control: 8px;
+  --radius-group: 12px;
+  --radius-card: 16px;
+  --radius-sheet: 20px;
+}
+
+/* ---------------------------------------------------------------- base */
+
+@layer base {
+  html {
+    background: var(--ground);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    background: var(--ground);
+    color: var(--label);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 20px;
+    letter-spacing: -0.1px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "kern" 1;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--blue) 28%, transparent);
+  }
+
+  :focus-visible {
+    outline: 3px solid color-mix(in srgb, var(--blue) 55%, transparent);
+    outline-offset: 2px;
+    border-radius: 8px;
+  }
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- materials */
+
+.material-chrome {
+  background: var(--chrome);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+.material-thick {
+  background: var(--thick);
+  -webkit-backdrop-filter: saturate(180%) blur(30px);
+  backdrop-filter: saturate(180%) blur(30px);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .material-chrome {
+    background: var(--chrome-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .material-thick {
+    background: var(--thick-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+.hairline-b {
+  box-shadow: inset 0 -0.5px 0 var(--separator-strong);
+}
+.hairline-t {
+  box-shadow: inset 0 0.5px 0 var(--separator-strong);
+}
+.hairline-r {
+  box-shadow: inset -0.5px 0 0 var(--separator-strong);
+}
+
+/* ---------------------------------------------------------------- inset list rows */
+
+.inset-row + .inset-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--inset, 16px);
+  height: 0.5px;
+  background: var(--separator-strong);
+}
+
+.pressable {
+  transition:
+    transform var(--dur-1) var(--ease),
+    background-color var(--dur-1) var(--ease),
+    opacity var(--dur-1) var(--ease);
+}
+.pressable:active {
+  transform: scale(0.985);
+}
+
+/* ---------------------------------------------------------------- motion */
+
+@keyframes hub-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes hub-slide-in-right {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes hub-slide-up {
+  from {
+    transform: translateY(32px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes hub-pop {
+  from {
+    transform: scale(0.97);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes hub-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.anim-fade {
+  animation: hub-fade-in var(--dur-2) var(--ease) both;
+}
+.anim-inspector {
+  animation: hub-slide-in-right var(--dur-3) var(--ease) both;
+}
+.anim-sheet {
+  animation: hub-slide-up var(--dur-3) var(--ease) both;
+}
+.anim-pop {
+  animation: hub-pop var(--dur-2) var(--ease) both;
+}
+/* Inspector: a sheet from the bottom on phones, a panel from the right on wide screens. */
+.anim-panel {
+  animation: hub-slide-up var(--dur-3) var(--ease) both;
+}
+@media (min-width: 1024px) {
+  .anim-panel {
+    animation-name: hub-slide-in-right;
+  }
+}
+.anim-breathe {
+  animation: hub-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-inspector,
+  .anim-sheet,
+  .anim-pop,
+  .anim-panel {
+    animation-name: hub-fade-in;
+  }
+  .anim-breathe {
+    animation: none;
+  }
+  .pressable:active {
+    transform: none;
+  }
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+/* Touch: every control at least 44 × 44 (HIG). */
+@media (pointer: coarse) {
+  .touch-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* Thin scrollbars that defer to content. */
+.scroll-quiet {
+  scrollbar-width: thin;
+  scrollbar-color: var(--fill) transparent;
+}
+
+@media (forced-colors: active) {
+  .status-dot {
+    forced-color-adjust: none;
+  }
+}

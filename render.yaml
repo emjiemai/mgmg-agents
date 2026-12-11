@@ -16,6 +16,9 @@
 #                        scripts/run_morning_agents.py. One service rather
 #                        than three because Render bills a ~$1/mo minimum PER
 #                        cron service regardless of runtime.
+#   emjiem-hub           EMJIEM Hub (dashboard/, 2026-12-11): every platform the
+#                        company runs, its live state and how they connect.
+#                        Free plan, its own Docker image, HTTP Basic sign-in.
 #
 # Cost: Render has no free tier for cron jobs at all (confirmed against
 # docs.render.com/blueprint-spec) — minimum is the "starter" plan, billed
@@ -50,6 +53,11 @@ services:
     dockerfilePath: ./Dockerfile
     plan: starter  # matches the dashboard (2026-09-28); "free" here would downgrade it on the next sync
     healthCheckPath: /health
+    buildFilter:
+      # The Hub (emjiem-hub, below) has its own image: a change only there never restarts the bots.
+      ignoredPaths:
+        - dashboard/**
+        - .github/**
     envVars:
       # Every secret lives in exactly one place: the mgmg-shared environment
       # group, edited from Render's dashboard under "Environment Groups" — not
@@ -61,6 +69,45 @@ services:
         fromDatabase:
           name: mgmg-db
           property: connectionString
+
+  # ----------------------------------------------- EMJIEM Hub (dashboard/, 2026-12-11)
+  # Every platform the company runs, what state it is in and how they connect: a Rust server with the Next.js pages
+  # built into it (dashboard/README.md). It reads only public /health addresses and vendor status pages, holds no
+  # key and takes nothing from mgmg-shared. Sign-in (HTTP Basic, on the whole site but /api/health): HUB_USERNAME
+  # below + HUB_PASSWORD, which Render generates once — read or change it in Render → emjiem-hub → Environment; a
+  # sync never regenerates it. The server refuses to start with only one of the two, so it is never open by mistake.
+  - type: web
+    name: emjiem-hub
+    runtime: docker
+    plan: free  # sleeps after ~15 minutes without visits; the next visit waits about a minute
+    dockerContext: ./dashboard
+    dockerfilePath: ./dashboard/Dockerfile
+    healthCheckPath: /api/health
+    buildFilter:
+      paths:
+        - dashboard/**  # only a change to the Hub rebuilds it
+    envVars:
+      - key: MGMG_API_URL
+        value: https://mgmg-api-eeky.onrender.com
+      - key: OMAI_BOT_USERNAME
+        value: mgmomaibot
+      - key: HUB_USERNAME
+        value: emjiem
+      - key: HUB_PASSWORD
+        generateValue: true
+      # Not known to this repo: set them in Render → emjiem-hub → Environment. Each one turns on a live check or a
+      # link; empty = the platform shows its declared state. AIPRO_API_URL only once AIPRO is switched on — a
+      # planned platform whose check answers is shown as working.
+      - key: OMAI_API_URL
+        sync: false
+      - key: AIPRO_API_URL
+        sync: false
+      - key: OPS_BOT_USERNAME
+        sync: false
+      - key: ADMIN_BOT_USERNAME
+        sync: false
+      - key: GARMIN_BOT_URL
+        sync: false
 
   # n8n intentionally omitted from this blueprint — see the header comment.
 
