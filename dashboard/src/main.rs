@@ -24,7 +24,9 @@ async fn main() -> ExitCode {
     let address = SocketAddr::new(host, port);
     let gate_on = gate_config(&env) == GateConfig::On;
     let feed_on = emjiem_hub::feed::feed_target(&env).is_some();
-    let app = router(AppState::new(env, Checker::default()));
+    let state = AppState::new(env, Checker::default());
+    tokio::spawn(state.feed.clone().warm_up(emjiem_hub::feed::FEED_TTL));
+    let app = router(state);
 
     let listener = match tokio::net::TcpListener::bind(address).await {
         Ok(listener) => listener,

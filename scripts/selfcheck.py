@@ -16406,6 +16406,9 @@ def test_hub_feed_1212() -> None:
     rust = (root / "dashboard" / "src" / "feed.rs").read_text(encoding="utf-8")
     check_true("the Hub reads it server-side as a Bearer key, never following redirects",
                '"HUB_FEED_SECRET"' in rust and ".bearer_auth(" in rust and "Policy::none()" in rust)
+    hub_app = (root / "dashboard" / "src" / "app.rs").read_text(encoding="utf-8")
+    check_true("the Hub's open health check says one word about the feed (checkable without signing in), never data",
+               '"feed": state.feed.health_word()' in hub_app and "fn health_word(&self) -> &'static str" in rust)
 
 
 def main() -> int:

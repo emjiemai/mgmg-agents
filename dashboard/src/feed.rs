@@ -98,6 +98,42 @@ impl FeedService {
         self.target.is_some()
     }
 
+    /// One word for the open health check — never data: `not-configured`, `not-checked` (nothing asked yet),
+    /// `checking` (a fetch is under way), `ok`, or the last failure's reason (also when an older answer is shown).
+    /// Never waits for a fetch, so the host's health check stays instant.
+    pub fn health_word(&self) -> &'static str {
+        if self.target.is_none() {
+            return "not-configured";
+        }
+        match self.cache.try_lock() {
+            Err(_) => "checking",
+            Ok(cache) => match cache.as_ref() {
+                None => "not-checked",
+                Some(cached) if cached.payload.available && !cached.payload.stale => "ok",
+                Some(cached) => cached.payload.reason.unwrap_or("bad-answer"),
+            },
+        }
+    }
+
+    /// At start: fetch once, so the first page and the health check have an answer; while that fails (mgmg-api
+    /// may still be deploying) try again after 1, 2, 4, 8 and 16 minutes, then leave it to the pages.
+    pub async fn warm_up(self: Arc<Self>, first_wait: Duration) {
+        if self.target.is_none() {
+            return;
+        }
+        let mut wait = first_wait;
+        for attempt in 0..6 {
+            if attempt > 0 {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+            let payload = self.get().await;
+            if payload.available && !payload.stale {
+                return;
+            }
+        }
+    }
+
     /// The latest answer, fetched again when older than [`FEED_TTL`]; concurrent callers share one fetch.
     pub async fn get(&self) -> Arc<FeedPayload> {
         if self.target.is_none() {
@@ -202,6 +238,20 @@ mod tests {
             Some(("https://api.example.com/hub/feed".to_string(), "k1".to_string()))
         );
         assert_eq!(feed_target(&env(&[("MGMG_API_URL", "ftp://x"), ("HUB_FEED_SECRET", "k")])), None);
+    }
+
+    #[tokio::test]
+    async fn the_health_word_names_the_state_without_fetching() {
+        let off = FeedService::from_env(&env(&[]), Duration::from_millis(300), false);
+        assert_eq!(off.health_word(), "not-configured");
+        let on = FeedService::from_env(
+            &env(&[("MGMG_API_URL", "http://127.0.0.1:9"), ("HUB_FEED_SECRET", "k")]),
+            Duration::from_millis(300),
+            false,
+        );
+        assert_eq!(on.health_word(), "not-checked", "asking the word never fetches");
+        on.get().await;
+        assert_eq!(on.health_word(), "unreachable");
     }
 
     #[tokio::test]

@@ -268,6 +268,39 @@ async fn feed_is_read_with_the_key_and_cached() {
 }
 
 #[tokio::test]
+async fn the_open_health_check_says_how_the_feed_is_without_data() {
+    let up = upstream().await;
+    let state = AppState::new(
+        env(&[
+            ("MGMG_API_URL", &format!("{}/mgmg", up.base)),
+            ("HUB_FEED_SECRET", "k1"),
+            ("HUB_USERNAME", "u"),
+            ("HUB_PASSWORD", "p"),
+        ]),
+        Checker::new(Duration::from_millis(400), false),
+    );
+    let gated = router(state.clone());
+    let word = |body: Vec<u8>| serde_json::from_slice::<Value>(&body).unwrap()["feed"].clone();
+    let (status, _, body) = call(&gated, get_req("/api/health")).await;
+    assert_eq!((status, word(body)), (StatusCode::OK, json!("not-checked")), "open, and asking never fetches");
+    assert_eq!(up.feed_hits.load(Ordering::SeqCst), 0);
+    // the start-up fetch: one answer, then it stops
+    state.feed.clone().warm_up(Duration::from_millis(10)).await;
+    assert_eq!(up.feed_hits.load(Ordering::SeqCst), 1);
+    let (_, _, body) = call(&gated, get_req("/api/health")).await;
+    assert!(!String::from_utf8_lossy(&body).contains("2026-12-12"), "no feed data on the open path");
+    assert_eq!(word(body), json!("ok"));
+
+    let refused = AppState::new(
+        env(&[("MGMG_API_URL", &format!("{}/mgmg", up.base)), ("HUB_FEED_SECRET", "nope")]),
+        Checker::new(Duration::from_millis(400), false),
+    );
+    refused.feed.get().await;
+    assert_eq!(word(call(&router(refused), get_req("/api/health")).await.2), json!("refused"));
+    assert_eq!(word(call(&app(Env::new()), get_req("/api/health")).await.2), json!("not-configured"));
+}
+
+#[tokio::test]
 async fn feed_failures_are_named_never_raised() {
     let up = upstream().await;
     let wrong = app(env(&[("MGMG_API_URL", &format!("{}/mgmg", up.base)), ("HUB_FEED_SECRET", "nope")]));

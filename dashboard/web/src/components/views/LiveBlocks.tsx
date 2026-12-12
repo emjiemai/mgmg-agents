@@ -151,6 +151,13 @@ export function FreshnessCard({ feed }: { feed: Feed }) {
             </li>
           );
         })}
+        {/* blank tiles complete the last row (else the hairline colour shows as a grey block): 2 and 3 columns */}
+        {Array.from({ length: (2 - (items.length % 2)) % 2 }, (_, i) => (
+          <li key={`pad2-${i}`} aria-hidden className="hidden bg-surface sm:block xl:hidden" />
+        ))}
+        {Array.from({ length: (3 - (items.length % 3)) % 3 }, (_, i) => (
+          <li key={`pad3-${i}`} aria-hidden className="hidden bg-surface xl:block" />
+        ))}
       </ul>
       <p className="px-4 pt-1.5 text-footnote text-label-2">{t(LS.fresh.footer)}</p>
     </section>

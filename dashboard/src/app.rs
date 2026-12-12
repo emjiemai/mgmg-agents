@@ -80,10 +80,17 @@ async fn require_sign_in(State(state): State<AppState>, request: Request, next: 
     next.run(request).await
 }
 
-async fn health() -> impl IntoResponse {
+/// Always 200 (a slow or missing feed must never get the Hub restarted). `feed` is one word about the live feed —
+/// ok, not-configured, refused … — so a deploy can be checked from outside without signing in; never data.
+async fn health(State(state): State<AppState>) -> impl IntoResponse {
     (
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({ "status": "ok", "service": "emjiem-hub", "version": env!("CARGO_PKG_VERSION") })),
+        Json(json!({
+            "status": "ok",
+            "service": "emjiem-hub",
+            "version": env!("CARGO_PKG_VERSION"),
+            "feed": state.feed.health_word(),
+        })),
     )
 }
 
