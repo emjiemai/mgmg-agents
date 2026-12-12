@@ -99,7 +99,8 @@ impl FeedService {
     }
 
     /// One word for the open health check — never data: `not-configured`, `not-checked` (nothing asked yet),
-    /// `checking` (a fetch is under way), `ok`, or the last failure's reason (also when an older answer is shown).
+    /// `checking` (a fetch is under way), `ok`, `partial` (answered, but some sections failed on mgmg-api — its
+    /// `problems`), or the last failure's reason (also when an older answer is shown).
     /// Never waits for a fetch, so the host's health check stays instant.
     pub fn health_word(&self) -> &'static str {
         if self.target.is_none() {
@@ -109,7 +110,11 @@ impl FeedService {
             Err(_) => "checking",
             Ok(cache) => match cache.as_ref() {
                 None => "not-checked",
-                Some(cached) if cached.payload.available && !cached.payload.stale => "ok",
+                Some(cached) if cached.payload.available && !cached.payload.stale => {
+                    let problems =
+                        cached.payload.feed.as_ref().and_then(|f| f.get("problems")).and_then(Value::as_array);
+                    if problems.is_some_and(|p| !p.is_empty()) { "partial" } else { "ok" }
+                }
                 Some(cached) => cached.payload.reason.unwrap_or("bad-answer"),
             },
         }

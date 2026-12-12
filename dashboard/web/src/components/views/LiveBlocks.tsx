@@ -72,7 +72,22 @@ export function EvidenceMark({ evidence }: { evidence: Evidence }) {
 export function FeedNotice() {
   const { t, feedPayload } = useHub();
   if (!feedPayload) return null;
-  if (feedPayload.available && !feedPayload.stale) return null;
+  const problems = feedPayload.feed?.problems ?? [];
+  if (feedPayload.available && !feedPayload.stale) {
+    if (!problems.length) return null;
+    // a section that failed on mgmg-api is named, never silently missing
+    return (
+      <Card className="flex items-start gap-3">
+        <Icon name="info" size={20} className="mt-0.5 shrink-0 text-orange-text" />
+        <div className="min-w-0 text-callout">
+          <p className="font-semibold text-label">{t(LS.feed.partialTitle)}</p>
+          <p className="mt-0.5 text-label-2">
+            {t(LS.feed.partial)} <span className="font-mono text-footnote">{problems.join(", ")}</span>
+          </p>
+        </div>
+      </Card>
+    );
+  }
   const reason = feedPayload.reason ? LS.feed.reasons[feedPayload.reason] : undefined;
   return (
     <Card className="flex items-start gap-3">

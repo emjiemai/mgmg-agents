@@ -45,6 +45,7 @@ async fn upstream() -> Upstream {
             }),
         )
         .route("/old/hub/feed", get(|| async { axum::Json(json!({"version": 99})) }))
+        .route("/part/hub/feed", get(|| async { axum::Json(json!({"version": 1, "problems": ["errors"]})) }))
         .route("/mgmg/health", get(|| async { axum::Json(json!({"status": "ok", "database": true})) }))
         .route(
             "/omai/health",
@@ -297,6 +298,14 @@ async fn the_open_health_check_says_how_the_feed_is_without_data() {
     );
     refused.feed.get().await;
     assert_eq!(word(call(&router(refused), get_req("/api/health")).await.2), json!("refused"));
+
+    // answered, but a section failed on mgmg-api: "partial", and the start-up fetch stops (it did answer)
+    let part = AppState::new(
+        env(&[("MGMG_API_URL", &format!("{}/part", up.base)), ("HUB_FEED_SECRET", "k1")]),
+        Checker::new(Duration::from_millis(400), false),
+    );
+    part.feed.clone().warm_up(Duration::from_millis(10)).await;
+    assert_eq!(word(call(&router(part), get_req("/api/health")).await.2), json!("partial"));
     assert_eq!(word(call(&app(Env::new()), get_req("/api/health")).await.2), json!("not-configured"));
 }
 

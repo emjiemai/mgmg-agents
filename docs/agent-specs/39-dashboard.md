@@ -42,8 +42,9 @@ refreshed on each Blueprint sync). Not set on mgmg-api = `/hub/feed` is 404; a w
 it (`dashboard/src/feed.rs`, Bearer, 12 s timeout, 2 MB cap, no redirects, one fetch a minute, the last good answer kept
 30 minutes and marked old) and the pages get it from the Hub's own `/api/feed` behind the sign-in — the browser never
 sees the key. The Hub fetches it once at start (again after 1, 2, 4, 8, 16 minutes while it fails), and its open health
-check `/api/health` says one word about it — `ok`, `not-configured`, `refused`, `not-enabled`, `timeout` … — so a deploy
-is checked from outside without signing in (never data). The feed's freshness also decides a platform's state where the platform has no check of its own (SAP,
+check `/api/health` says one word about it — `ok`, `partial`, `not-configured`, `refused`, `not-enabled`, `timeout` … —
+so a deploy is checked from outside without signing in (never data). `partial` = mgmg-api answered but some sections
+failed (its `problems`); the Today page then names them instead of leaving a card silently missing. The feed's freshness also decides a platform's state where the platform has no check of its own (SAP,
 1C, Billz, Verifix, AI, Telegram, Google Sheets, UZEX, the news/Telegram lead sources): data that stopped arriving is
 "no answer", whatever the catalog says. Charts: hand-drawn SVG (no chart library), keyboard and table views, a word
 and a glyph beside every colour.

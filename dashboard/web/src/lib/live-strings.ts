@@ -30,6 +30,12 @@ export const LS = {
       en: "Source: mgmg-db (agent_actions, job_runs and others) · counts and times only",
       ru: "Источник: mgmg-db (agent_actions, job_runs и др.) · только количества и время",
     },
+    partialTitle: { uz: "Баъзи қисмлар ўқилмади", en: "Some parts could not be read", ru: "Некоторые части не прочитаны" },
+    partial: {
+      uz: "Қолгани кўрсатилмоқда. Сабаби mgmg-api журналида («Hub feed: section … failed»):",
+      en: "The rest is shown. The reason is in mgmg-api's log («Hub feed: section … failed»):",
+      ru: "Остальное показано. Причина — в журнале mgmg-api («Hub feed: section … failed»):",
+    },
     updated: { uz: "{at} да янгиланди", en: "updated {at}", ru: "обновлено в {at}" },
     table: { uz: "Жадвал кўриниши", en: "Table view", ru: "Таблица" },
     chart: { uz: "Диаграмма", en: "Chart", ru: "Диаграмма" },
