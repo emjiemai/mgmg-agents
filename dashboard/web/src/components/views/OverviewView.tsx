@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 
+import { todayEvidence, type Feed } from "@/lib/feed";
 import { fill, type L } from "@/lib/i18n";
+import { LS } from "@/lib/live-strings";
 import { PLATFORM_BY_ID, PLATFORMS, type Health } from "@/lib/platforms";
 import { DAILY, nextEvent, runningNow } from "@/lib/schedule";
 import { sortByUrgency } from "@/lib/status";
@@ -12,11 +14,12 @@ import { useHub, useNow } from "../hub-context";
 import { Page } from "../ui/Page";
 import { Icon } from "../ui/icons";
 import { Card, IconButton, IconTile, InsetGroup, Row, StatusBadge, StatusDot, cx } from "../ui/primitives";
+import { ActivityCard, ChangesCard, ErrorsCard, EvidenceMark, FeedNotice, FreshnessCard, LiveRecord } from "./LiveBlocks";
 
 const PRODUCTS = ["pulse", "mgmg", "ops-bot", "omai", "qr-pages", "admin-bot", "aipro", "mgmg-app"];
 
 export function OverviewView() {
-  const { t, lang, path, health, inspect, links, refresh, checking } = useHub();
+  const { t, lang, path, health, inspect, links, refresh, checking, feed } = useHub();
   // Static page: the greeting, date and "next" need the visitor's clock, so they appear once it is known.
   const now = useNow();
   const minutes = now ? tashkentMinutes(now) : null;
@@ -37,6 +40,7 @@ export function OverviewView() {
       }
     >
       <StateCard />
+      <FeedNotice />
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <InsetGroup
@@ -68,8 +72,21 @@ export function OverviewView() {
           )}
         </InsetGroup>
 
-        <TodayCard minutes={minutes} />
+        <TodayCard minutes={minutes} feed={feed} />
       </div>
+
+      {feed && (
+        <>
+          <FreshnessCard feed={feed} />
+          <ActivityCard feed={feed} />
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+            <ErrorsCard feed={feed} />
+            <ChangesCard feed={feed} />
+          </div>
+        </>
+      )}
+
+      {feed?.work ? <LiveRecord feed={feed} /> : <SystemRecord />}
 
       <section aria-labelledby="open-title">
         <h2 id="open-title" className="px-4 pb-1.5 text-footnote font-medium uppercase tracking-[0.04em] text-label-2">
@@ -108,8 +125,6 @@ export function OverviewView() {
         </ul>
         <p className="px-4 pt-1.5 text-footnote text-label-2">{t(S.overview.openFooter)}</p>
       </section>
-
-      <SystemRecord />
     </Page>
   );
 }
@@ -192,10 +207,10 @@ function StateCard() {
 
 /* ------------------------------------------------------------------ today */
 
-function TodayCard({ minutes }: { minutes: number | null }) {
+function TodayCard({ minutes, feed }: { minutes: number | null; feed: Feed | null }) {
   const { t, path } = useHub();
   if (minutes === null) return <TodaySkeleton />;
-  return <TodayContent minutes={minutes} path={path} t={t} />;
+  return <TodayContent minutes={minutes} path={path} t={t} feed={feed} />;
 }
 
 function TodaySkeleton() {
@@ -214,8 +229,12 @@ function TodaySkeleton() {
   );
 }
 
-function TodayContent({ minutes, path, t }: { minutes: number; path: (p: string) => string; t: (text: L) => string }) {
+function TodayContent({ minutes, path, t, feed }: { minutes: number; path: (p: string) => string; t: (text: L) => string; feed: Feed | null }) {
   const { event, tomorrow } = nextEvent(minutes);
+  // what really ran today, from the system's own records (the feed): past events with their real time
+  const evidence = feed ? todayEvidence(feed, minutes) : {};
+  // hourly windows still open are listed under "running now", not here
+  const done = DAILY.filter((e) => e.at <= minutes && evidence[e.id] && !(e.until !== undefined && e.until > minutes)).sort((a, b) => a.at - b.at);
   const running = runningNow(minutes);
   const later = tomorrow
     ? []
@@ -261,6 +280,20 @@ function TodayContent({ minutes, path, t }: { minutes: number; path: (p: string)
             ))}
           </div>
         )}
+        {done.length > 0 && (
+          <div className="hairline-t pt-3">
+            <p className="text-footnote font-semibold text-label-2">{t(LS.history.ranTodayTitle)}</p>
+            <ul className="mt-1">
+              {done.map((e) => (
+                <li key={e.id} className="flex items-baseline gap-3 py-1 text-callout">
+                  <span className="tnum w-11 shrink-0 text-label-2">{minutesToClock(e.at)}</span>
+                  <span className="min-w-0 flex-1 truncate text-label">{t(e.title)}</span>
+                  <EvidenceMark evidence={evidence[e.id]!} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {later.length > 0 && (
           <div className="hairline-t pt-3">
             <p className="text-footnote font-semibold text-label-2">{t(S.overview.laterToday)}</p>
@@ -302,7 +335,9 @@ function SystemRecord() {
           </div>
         ))}
       </Card>
-      <p className="px-4 pt-1.5 text-footnote text-label-2">{t(S.overview.recordSource)}</p>
+      <p className="px-4 pt-1.5 text-footnote text-label-2">
+        {t(S.overview.recordSource)} {t(LS.record.snapshot)}
+      </p>
     </section>
   );
 }

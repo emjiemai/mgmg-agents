@@ -16248,6 +16248,166 @@ def test_dashboard_hub_1211() -> None:
                "      - dashboard/**" in ci and "docker build -t emjiem-hub ." in ci and "-u ci:ci-check" in ci)
 
 
+def test_hub_feed_1212() -> None:
+    """12.12.2026: mgmg-api's GET /hub/feed gives the EMJIEM Hub its live counts and times — never an amount, a name,
+    one person's attendance or a message text (the Director's order of 07.10.2026). A key Render generates on
+    mgmg-api and copies into the Hub; no key set = no route; error texts cleaned; a failing section is left out."""
+    print("EMJIEM Hub live feed (/hub/feed, 12.12.2026)")
+    import asyncio
+    import re
+    from datetime import datetime
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+    from pydantic import SecretStr
+
+    from integrations.api import app as api_app
+    from integrations.api import hub_feed
+    from integrations.common.config import settings
+    from integrations.common.timeutil import TASHKENT
+
+    root = Path(__file__).resolve().parent.parent
+
+    # ---- error texts: no tokens, keys, query strings, e-mails, long numbers or amounts; short
+    clean = hub_feed.clean_reason
+    check_true("a bot token inside an API address is masked",
+               "AAH" not in clean("POST https://api.telegram.org/bot123456789:AAHf9xYzAbCdEfGhIjKlMnOpQrStUv/send"))
+    check_true("an API key is masked", "sk-or" not in clean("401 for sk-or-v1-abcdef0123456789abcdef"))
+    check("a key's printed tail is masked", clean("openrouter completion failed (key ...e078): HTTP 404"),
+          "openrouter completion failed (key …): HTTP 404")
+    check("a query string goes, the host and path stay",
+          clean("GET https://api.example.uz/v1/items?token=abc&phone=998901234567 failed"),
+          "GET https://api.example.uz/v1/items failed")
+    check_true("e-mails and long numbers are masked",
+               "@" not in clean("sent to boss@example.com") and "998901" not in clean("phone 998901234567"))
+    check_true("an amount is masked", "1 250 000" not in clean("cheque 1 250 000 сўм differs"))
+    check_true("a long text is cut with an ellipsis", len(clean("x " * 400)) <= 140 and clean("y " * 400).endswith("…"))
+    check("an empty reason stays empty", clean(None), "")
+
+    # ---- the steps of the morning / evening jobs, the change log
+    check("a job step is parsed", hub_feed.parse_step("morning:agents/task-tracker/agent.py --morning"),
+          {"job": "morning", "agent": "task-tracker", "flag": "--morning"})
+    check("a step without a flag", hub_feed.parse_step("morning:agents/ceo-daily-brief/agent.py"),
+          {"job": "morning", "agent": "ceo-daily-brief", "flag": ""})
+    check("a main job is not a step", hub_feed.parse_step("morning"), None)
+    rows = hub_feed.parse_changes((root / "README.md").read_text(encoding="utf-8"))
+    check_true("README §10: dated rows, newest first, each with a title and no markdown",
+               len(rows) >= 5 and all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", r["date"]) for r in rows)
+               and [r["date"] for r in rows] == sorted((r["date"] for r in rows), reverse=True)
+               and all(r["title"] and "**" not in r["title"] and "`" not in r["summary"] for r in rows))
+    check("no change log, no rows", hub_feed.parse_changes("# README\nnothing here"), [])
+    check_true("mgmg-api's image keeps README.md (the change log is read from it)",
+               "README.md" not in (root / ".dockerignore").read_text(encoding="utf-8").split())
+
+    # ---- privacy by construction: no query reads a text, name, phone or amount column
+    forbidden = re.compile(r"\b(content|text|message_text|raw_text|body|title|summary|description|comment|note|"
+                           r"phone|email|address|full_name|first_name|last_name|display_name|username|contact_name|"
+                           r"customer|card_code|card_name|amount|sold_amount|doc_total|total_uzs|evidence_text|"
+                           r"responsibilities|question|answer)\b", re.I)
+    found = {name: forbidden.findall(sql) for name, sql in hub_feed.SQL.items() if forbidden.search(sql)}
+    check("no feed query reads a text, name, phone or amount column", found, {})
+    check_true("every query is a SELECT", all(sql.lstrip().upper().startswith("SELECT") for sql in hub_feed.SQL.values()))
+
+    # ---- the whole feed from a fake database: every section, and one failing section left out
+    def answer(sql: str) -> list[dict]:
+        name = next(k for k, v in hub_feed.SQL.items() if v == sql)
+        day = datetime(2026, 12, 11, 9, 0, tzinfo=TASHKENT)
+        canned = {
+            "activity": [{"day": day.date(), "ok": 40, "failed": 2, "blocked": 1, "telegram": 9, "ai": 3, "analyst": 1}],
+            "systems": [{"system": "billz", "last_ok": day, "last_failed": None, "calls_24h": 5, "failed_24h": 0}],
+            "job_runs": [{"job": "morning", "day": day.date(), "started_at": day, "finished_at": day},
+                         {"job": "morning:agents/ceo-daily-brief/agent.py", "day": day.date(), "started_at": day,
+                          "finished_at": None}],
+            "errors": [{"agent": "pulse", "system": "verifix", "reason": "VerifixError: HTTP 401 for 12345678",
+                        "n": 7, "last_at": day}],
+            "work": [{"actions_total": 111, "complaints": 3}],
+            "db_size": [{"bytes": 10 * 1024 * 1024}],
+        }
+        return canned.get(name, [])
+
+    async def fake_fetch(sql, params=None, timeout="10s"):
+        return answer(sql)
+
+    async def failing_fetch(sql, params=None, timeout="10s"):
+        if sql == hub_feed.SQL["errors"]:
+            raise RuntimeError("boom")
+        return answer(sql)
+
+    now = datetime(2026, 12, 12, 10, 0, tzinfo=TASHKENT)
+    feed = asyncio.run(hub_feed.build(now=now, fetch=fake_fetch))
+    check("version, today, 30 days ending today",
+          (feed["version"], feed["today"], len(feed["days"]), feed["days"][-1]), (1, "2026-12-12", 30, "2026-12-12"))
+    check("no problems when every query answers", feed["problems"], [])
+    check("activity per day, aligned with the days", feed["activity"]["ok"][-2:], [40, 0])
+    billz = next(s for s in feed["sources"] if s["id"] == "billz")
+    check("a source's last delivery and 24-hour counts", (billz["calls24h"], billz["lastOkAt"][:16]), (5, "2026-12-11T09:00"))
+    check("the morning job and its brief step are read from job_runs",
+          ([j["id"] for j in feed["schedule"]["jobs"]][:1], [s["id"] for s in feed["schedule"]["steps"]]),
+          (["morning"], ["ceo-daily-brief"]))
+    check("errors are grouped and cleaned", feed["errors"]["top"][0]["reason"], "VerifixError: HTTP 401 for #")
+    check("work counters", (feed["work"]["actionsTotal"], feed["work"]["complaints"]), (111, 3))
+    check("database size in MB", feed["database"]["sizeMb"], 10.0)
+    broken = asyncio.run(hub_feed.build(now=now, fetch=failing_fetch))
+    check("a failing section is left out and named, the rest stays",
+          (broken["errors"], broken["problems"], broken["work"]["actionsTotal"]), (None, ["errors"], 111))
+
+    # ---- the route: no key = no route; the right Bearer key only; never cached by a proxy
+    check_true("the route is registered", "/hub/feed" in {getattr(r, "path", "") for r in api_app.app.routes})
+    saved_secret, saved_cached = settings.hub_feed_secret, hub_feed.cached
+
+    async def fake_cached():
+        return {"version": 1, "today": "2026-12-12"}
+
+    hub_feed.cached = fake_cached
+    client = TestClient(api_app.app)
+    try:
+        settings.hub_feed_secret = SecretStr("")
+        check("no key set: /hub/feed does not exist", client.get("/hub/feed").status_code, 404)
+        settings.hub_feed_secret = SecretStr("k1-generated")
+        check_true("an unset or wrong key never matches",
+                   not hub_feed.authorized(None) and not hub_feed.authorized("Bearer nope")
+                   and not hub_feed.authorized("Basic k1-generated") and hub_feed.authorized("Bearer k1-generated"))
+        refused = client.get("/hub/feed", headers={"Authorization": "Bearer wrong"})
+        check("a wrong key: 401, not stored", (refused.status_code, refused.headers.get("cache-control")), (401, "no-store"))
+        check("no key: 401", client.get("/hub/feed").status_code, 401)
+        ok = client.get("/hub/feed", headers={"Authorization": "Bearer k1-generated"})
+        check("the right key: the feed, not stored",
+              (ok.status_code, ok.json()["version"], ok.headers.get("cache-control")), (200, 1, "no-store"))
+    finally:
+        settings.hub_feed_secret, hub_feed.cached = saved_secret, saved_cached
+
+    # ---- one build a minute whoever asks
+    calls = []
+    saved_build = hub_feed.build
+
+    async def counting_build(now=None, fetch=None):
+        calls.append(1)
+        return {"version": 1}
+
+    hub_feed.build = counting_build
+    hub_feed._cache.update(at=0.0, body=None)
+    try:
+        asyncio.run(hub_feed.cached())
+        asyncio.run(hub_feed.cached())
+        check("two asks within a minute: one build", len(calls), 1)
+    finally:
+        hub_feed.build = saved_build
+        hub_feed._cache.update(at=0.0, body=None)
+
+    # ---- render.yaml: Render generates the key on mgmg-api and copies it into the Hub
+    blueprint = (root / "render.yaml").read_text(encoding="utf-8")
+    api_block = blueprint[blueprint.index("    name: mgmg-api\n"):blueprint.index("    name: emjiem-hub\n")]
+    hub_block = blueprint[blueprint.index("    name: emjiem-hub\n"):]
+    check_true("mgmg-api: HUB_FEED_SECRET generated by Render",
+               "- key: HUB_FEED_SECRET\n        generateValue: true" in api_block)
+    check_true("emjiem-hub: the same value, copied from mgmg-api",
+               re.search(r"- key: HUB_FEED_SECRET[^\n]*\n\s+fromService:\n\s+type: web\n\s+name: mgmg-api\n"
+                         r"\s+envVarKey: HUB_FEED_SECRET", hub_block) is not None)
+    rust = (root / "dashboard" / "src" / "feed.rs").read_text(encoding="utf-8")
+    check_true("the Hub reads it server-side as a Bearer key, never following redirects",
+               '"HUB_FEED_SECRET"' in rust and ".bearer_auth(" in rust and "Policy::none()" in rust)
+
+
 def main() -> int:
     """Run every check.
 
@@ -16332,6 +16492,7 @@ def main() -> int:
         test_onec_kept_lists_1120,
         test_omai_access_1202,
         test_dashboard_hub_1211,
+        test_hub_feed_1212,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

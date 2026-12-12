@@ -13,6 +13,7 @@ export const S = {
     automations: { uz: "Автоматика", en: "Automations", ru: "Автоматика" },
     access: { uz: "Кириш ҳуқуқи", en: "Access", ru: "Доступ" },
     settings: { uz: "Созламалар", en: "Settings", ru: "Настройки" },
+    changes: { uz: "Ўзгаришлар", en: "Changes", ru: "Изменения" },
     sectionHub: { uz: "Hub", en: "Hub", ru: "Hub" },
     sectionGroups: { uz: "Гуруҳлар", en: "Groups", ru: "Группы" },
     main: { uz: "Асосий меню", en: "Main navigation", ru: "Основное меню" },

@@ -69,11 +69,16 @@ services:
         fromDatabase:
           name: mgmg-db
           property: connectionString
+      # The EMJIEM Hub's key for GET /hub/feed (counts and times only, integrations/api/hub_feed.py): Render
+      # generates it once here and copies it into emjiem-hub below on every Blueprint sync. Empty = /hub/feed is 404.
+      - key: HUB_FEED_SECRET
+        generateValue: true
 
   # ----------------------------------------------- EMJIEM Hub (dashboard/, 2026-12-11)
   # Every platform the company runs, what state it is in and how they connect: a Rust server with the Next.js pages
-  # built into it (dashboard/README.md). It reads only public /health addresses and vendor status pages, holds no
-  # key and takes nothing from mgmg-shared. Sign-in (HTTP Basic, on the whole site but /api/health): HUB_USERNAME
+  # built into it (dashboard/README.md). It reads public /health addresses and vendor status pages, plus mgmg-api's
+  # /hub/feed (counts and times only — no amounts, names or message text) with HUB_FEED_SECRET copied from mgmg-api
+  # (2026-12-12); it takes nothing from mgmg-shared. Sign-in (HTTP Basic, on the whole site but /api/health): HUB_USERNAME
   # below + HUB_PASSWORD, which Render generates once — read or change it in Render → emjiem-hub → Environment; a
   # sync never regenerates it. The server refuses to start with only one of the two, so it is never open by mistake.
   - type: web
@@ -95,6 +100,11 @@ services:
         value: emjiem
       - key: HUB_PASSWORD
         generateValue: true
+      - key: HUB_FEED_SECRET  # the live counts: the same generated value as mgmg-api's, refreshed on each sync
+        fromService:
+          type: web
+          name: mgmg-api
+          envVarKey: HUB_FEED_SECRET
       # Not known to this repo: set them in Render → emjiem-hub → Environment. Each one turns on a live check or a
       # link; empty = the platform shows its declared state. AIPRO_API_URL only once AIPRO is switched on — a
       # planned platform whose check answers is shown as working.

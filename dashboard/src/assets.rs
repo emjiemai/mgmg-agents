@@ -17,7 +17,7 @@ pub struct Pages;
 
 pub const LANGS: [&str; 3] = ["uz", "en", "ru"];
 pub const DEFAULT_LANG: &str = "uz";
-const APP_ROUTES: [&str; 5] = ["platforms", "map", "automations", "access", "settings"];
+const APP_ROUTES: [&str; 6] = ["platforms", "map", "automations", "access", "changes", "settings"];
 
 /// Were the pages built before the server was compiled?
 pub fn embedded() -> bool {

@@ -1,0 +1,205 @@
+import type { L } from "./i18n";
+import type { Cell, Freshness } from "./feed";
+
+/** Words for the live data (mgmg-api /hub/feed). Uzbek in Cyrillic, polite; English and Russian in full. */
+export const LS = {
+  feed: {
+    offTitle: { uz: "Жонли маълумот уланмаган", en: "Live data is not connected", ru: "Живые данные не подключены" },
+    off: {
+      uz: "Хабарлар сони, ишлар тарихи ва хатолар mgmg-api /hub/feed дан келади. Render'да HUB_FEED_SECRET иккала хизматда ҳам бўлиши керак (render.yaml ўзи қўяди).",
+      en: "Counts, run history and errors come from mgmg-api /hub/feed. In Render, HUB_FEED_SECRET must be on both services (render.yaml sets it).",
+      ru: "Счётчики, история запусков и ошибки приходят из mgmg-api /hub/feed. В Render HUB_FEED_SECRET должен быть на обоих сервисах (render.yaml ставит его сам).",
+    },
+    stale: {
+      uz: "Охирги маълумот {at} да олинган — mgmg-api ҳозир жавоб бермаяпти.",
+      en: "Last data from {at} — mgmg-api is not answering right now.",
+      ru: "Последние данные от {at} — mgmg-api сейчас не отвечает.",
+    },
+    reasons: {
+      "not-configured": { uz: "созланмаган", en: "not set up", ru: "не настроено" },
+      "not-enabled": { uz: "mgmg-api'да ёқилмаган", en: "not enabled on mgmg-api", ru: "не включено в mgmg-api" },
+      refused: { uz: "калит мос эмас", en: "key does not match", ru: "ключ не совпадает" },
+      timeout: { uz: "жавоб кечикди", en: "answer timed out", ru: "ответ не пришёл вовремя" },
+      unreachable: { uz: "mgmg-api'га етиб бўлмади", en: "mgmg-api unreachable", ru: "mgmg-api недоступен" },
+      "http-error": { uz: "сервер хатоси", en: "server error", ru: "ошибка сервера" },
+      "too-large": { uz: "жавоб жуда катта", en: "answer too large", ru: "ответ слишком большой" },
+      "bad-answer": { uz: "жавоб формати бошқа", en: "unexpected answer", ru: "неожиданный ответ" },
+    } as Record<string, L>,
+    source: {
+      uz: "Манба: mgmg-db (agent_actions, job_runs ва бошқалар) · фақат сонлар ва вақтлар",
+      en: "Source: mgmg-db (agent_actions, job_runs and others) · counts and times only",
+      ru: "Источник: mgmg-db (agent_actions, job_runs и др.) · только количества и время",
+    },
+    updated: { uz: "{at} да янгиланди", en: "updated {at}", ru: "обновлено в {at}" },
+    table: { uz: "Жадвал кўриниши", en: "Table view", ru: "Таблица" },
+    chart: { uz: "Диаграмма", en: "Chart", ru: "Диаграмма" },
+    day: { uz: "Кун", en: "Day", ru: "День" },
+    today: { uz: "Бугун", en: "Today", ru: "Сегодня" },
+    total30: { uz: "30 кунда", en: "in 30 days", ru: "за 30 дней" },
+    ago: { uz: "{age} олдин", en: "{age} ago", ru: "{age} назад" },
+  },
+
+  fresh: {
+    title: { uz: "Маълумот оқими", en: "Data flow", ru: "Поток данных" },
+    footer: {
+      uz: "Ҳар манбанинг охирги муваффақиятли келиши. Кечикиш чегараси манбанинг ўз ритмидан: SAP — 3 соат, кунлик манбалар — 26 соат.",
+      en: "Each source's last good delivery. Late means past the source's own rhythm: SAP 3 hours, daily sources 26 hours.",
+      ru: "Последняя успешная доставка из каждого источника. Опоздание считается от его ритма: SAP — 3 часа, ежедневные — 26 часов.",
+    },
+    last: { uz: "охирги", en: "last", ru: "последняя" },
+    calls: { uz: "24 соатда {n} марта", en: "{n} calls in 24 h", ru: "{n} обращений за 24 ч" },
+    failed: { uz: "{n} хато", en: "{n} failed", ru: "{n} ошибок" },
+    newItems: { uz: "{n} янги ёзув", en: "{n} new items", ru: "{n} новых записей" },
+    states: {
+      fresh: { uz: "Янги", en: "Fresh", ru: "Свежие" },
+      late: { uz: "Кечикмоқда", en: "Late", ru: "Опаздывает" },
+      stopped: { uz: "Тўхтаган", en: "Stopped", ru: "Остановлено" },
+      never: { uz: "Ҳали келмаган", en: "Never arrived", ru: "Ещё не было" },
+      quiet: { uz: "Келганда", en: "On arrival", ru: "По мере поступления" },
+      off: { uz: "Созланмаган", en: "Not set up", ru: "Не настроено" },
+    } as Record<Freshness, L>,
+  },
+
+  activity: {
+    title: { uz: "Тизим фаолияти — 30 кун", en: "System activity — 30 days", ru: "Активность системы — 30 дней" },
+    ok: { uz: "Бажарилган амал", en: "Actions done", ru: "Выполнено действий" },
+    failed: { uz: "Хато", en: "Failed", ru: "Ошибки" },
+    todayLine: { uz: "Бугун {ok} амал, {failed} хато", en: "Today {ok} actions, {failed} failed", ru: "Сегодня {ok} действий, {failed} ошибок" },
+    share: { uz: "хатолар улуши", en: "failure share", ru: "доля ошибок" },
+    perDay: { uz: "кунига ўртача", en: "a day on average", ru: "в среднем за день" },
+    label: {
+      uz: "Кунлик амаллар: охирги 30 кун, бажарилган ва хато",
+      en: "Actions per day, last 30 days: done and failed",
+      ru: "Действия по дням за 30 дней: выполненные и ошибки",
+    },
+    multiples: { uz: "Нима иш қилинди", en: "What got done", ru: "Что сделано" },
+    messages: { uz: "Ходимларга хабар", en: "Messages to staff", ru: "Сообщений сотрудникам" },
+    aiAnswers: { uz: "Иш AI жавоби", en: "Work AI answers", ru: "Ответов рабочего ИИ" },
+    reports: { uz: "Қабул қилинган ҳисобот", en: "Reports received", ru: "Принято отчётов" },
+    complaints: { uz: "Келган шикоят", en: "Complaints in", ru: "Поступило жалоб" },
+    tasks: { uz: "Янги топшириқ", en: "New tasks", ru: "Новых задач" },
+    analyst: { uz: "Директор саволига жавоб", en: "Director's questions answered", ru: "Ответов на вопросы директора" },
+    blocked: {
+      uz: "Ботни блоклаганлар туфайли етмаган хабар хато ҳисобланмайди.",
+      en: "Messages that could not reach people who blocked the bot are not counted as failures.",
+      ru: "Сообщения тем, кто заблокировал бота, не считаются ошибками.",
+    },
+  },
+
+  errors: {
+    title: { uz: "Хатолар — 7 кун", en: "Errors — 7 days", ru: "Ошибки — 7 дней" },
+    none: { uz: "7 кунда хато бўлмади.", en: "No errors in 7 days.", ru: "За 7 дней ошибок не было." },
+    footer: {
+      uz: "Бир хил сабабли хатолар бирлаштирилган. Матн қисқартирилган, рақам ва калитлар яширилган.",
+      en: "Errors with the same reason are grouped. Text is shortened; numbers and keys are masked.",
+      ru: "Ошибки с одной причиной объединены. Текст сокращён, номера и ключи скрыты.",
+    },
+    times: { uz: "{n} марта", en: "{n} times", ru: "{n} раз" },
+    lastAt: { uz: "охирги {at}", en: "last {at}", ru: "последняя {at}" },
+    blocked: {
+      uz: "Яна {n} та хабар ботни блоклаган ходимга етмади (хато эмас).",
+      en: "{n} more messages did not reach people who blocked the bot (not a fault).",
+      ru: "Ещё {n} сообщений не дошли до заблокировавших бота (не ошибка).",
+    },
+  },
+
+  record: {
+    title: { uz: "Тизим журналидан — жонли", en: "From the system's own log — live", ru: "Из журнала системы — вживую" },
+    actions: { uz: "тизим ўзи бажарган амал, {since} дан", en: "automatic actions since {since}", ru: "автоматических действий с {since}" },
+    morning: { uz: "кун эрталабки иш тугади ({since} дан)", en: "days the morning job finished (since {since})", ru: "дней утренняя задача завершилась (с {since})" },
+    complaints: { uz: "шикоят ҳал бўлди, {open} таси очиқ", en: "complaints solved, {open} open", ru: "жалоб решено, открыто {open}" },
+    messages: { uz: "ходимларга юборилган хабар", en: "messages sent to staff", ru: "сообщений отправлено сотрудникам" },
+    reports: { uz: "кунлик ҳисобот қабул қилинди", en: "daily reports received", ru: "дневных отчётов принято" },
+    tasks: { uz: "топшириқ реестрда, {done} таси бажарилди", en: "tasks in the register, {done} done", ru: "задач в реестре, выполнено {done}" },
+    ai: { uz: "иш AI жавоби", en: "work AI answers", ru: "ответов рабочего ИИ" },
+    aiDecisions: { uz: "AI текширувчи қарори", en: "AI checker decisions", ru: "решений ИИ-проверки" },
+    snapshot: {
+      uz: "Жонли маълумот уланмагунча 09.12.2026 ҳолати кўрсатилади.",
+      en: "Until live data is connected, the 09.12.2026 snapshot is shown.",
+      ru: "Пока живые данные не подключены, показан срез на 09.12.2026.",
+    },
+  },
+
+  changes: {
+    title: { uz: "Охирги ўзгаришлар", en: "Latest changes", ru: "Последние изменения" },
+    lead: {
+      uz: "Тизимдаги ҳар бир ўзгариш — README §10 ўзгаришлар журналидан, ишлаётган код билан бирга келади.",
+      en: "Every change to the system — from the README §10 change log, shipped with the running code.",
+      ru: "Каждое изменение системы — из журнала изменений README §10, вместе с работающим кодом.",
+    },
+    english: {
+      uz: "Журнал инглиз тилида юритилади.",
+      en: "The log is kept in English.",
+      ru: "Журнал ведётся на английском.",
+    },
+    deployed: { uz: "Ишлаётган версия", en: "Running version", ru: "Работающая версия" },
+    commit: { uz: "mgmg-api коммити", en: "mgmg-api commit", ru: "Коммит mgmg-api" },
+    started: { uz: "Охирги ишга тушиш", en: "Last start", ru: "Последний запуск" },
+    generated: { uz: "Маълумот олинган", en: "Data read", ru: "Данные получены" },
+    none: { uz: "Ўзгаришлар журнали ҳали келмади.", en: "The change log has not arrived yet.", ru: "Журнал изменений ещё не пришёл." },
+    database: { uz: "База", en: "Database", ru: "База" },
+    size: { uz: "Ҳажми", en: "Size", ru: "Размер" },
+    rows: { uz: "≈ {n} қатор", en: "≈ {n} rows", ru: "≈ {n} строк" },
+  },
+
+  history: {
+    title: { uz: "Ишлаш тарихи — 30 кун", en: "Run history — 30 days", ru: "История запусков — 30 дней" },
+    lead: {
+      uz: "Ҳар катак — бир кун. Режадаги иш бошландими, тугадими, хато бердими — job_runs ва agent_actions дан.",
+      en: "Each cell is one day: did the scheduled job start, finish, log failures — from job_runs and agent_actions.",
+      ru: "Каждая клетка — один день: началась ли задача, завершилась ли, были ли ошибки — из job_runs и agent_actions.",
+    },
+    jobs: { uz: "Режадаги ишлар", en: "Scheduled jobs", ru: "Задачи по расписанию" },
+    steps: { uz: "Эрталабки ва кечки иш ичидаги агентлар", en: "Agents inside the morning and evening jobs", ru: "Агенты внутри утренней и вечерней задач" },
+    reconcile: { uz: "09:00 фарқлар ҳисоботи", en: "09:00 differences report", ru: "Отчёт о расхождениях 09:00" },
+    crawl: { uz: "Лид қидирув (ҳар 3 соат)", en: "Lead search (every 3 h)", ru: "Поиск лидов (каждые 3 ч)" },
+    label: { uz: "Ишлаш тарихи: қаторлар — ишлар, устунлар — кунлар", en: "Run history: rows are jobs, columns are days", ru: "История: строки — задачи, столбцы — дни" },
+    keys: {
+      uz: "Катакни танлаш учун стрелкалар, тафсилот пастда кўринади.",
+      en: "Use the arrow keys to move between cells; details show below.",
+      ru: "Стрелки перемещают по клеткам, подробности ниже.",
+    },
+    started: { uz: "бошланди {at}", en: "started {at}", ru: "начато {at}" },
+    finished: { uz: "тугади {at}", en: "finished {at}", ru: "завершено {at}" },
+    failures: { uz: "{n} хато", en: "{n} failures", ru: "{n} ошибок" },
+    runs: { uz: "{n} марта, {items} янги ёзув", en: "{n} runs, {items} new items", ru: "{n} запусков, {items} новых записей" },
+    showSteps: { uz: "Агентларни кўрсатиш ({n})", en: "Show agents ({n})", ru: "Показать агентов ({n})" },
+    hideSteps: { uz: "Агентларни яшириш", en: "Hide agents", ru: "Скрыть агентов" },
+    ranToday: { uz: "Бугун {at}", en: "Today {at}", ru: "Сегодня {at}" },
+    ranTodayTitle: { uz: "Бугун бажарилди — тизим журналидан", en: "Done today — from the system's log", ru: "Сделано сегодня — из журнала системы" },
+    off: { uz: "Ички режалаштирувчи ўчирилган (INTERNAL_JOBS_ENABLED).", en: "The internal scheduler is off (INTERNAL_JOBS_ENABLED).", ru: "Внутренний планировщик выключен (INTERNAL_JOBS_ENABLED)." },
+    cells: {
+      done: { uz: "Бажарилди", en: "Done", ru: "Выполнено" },
+      partial: { uz: "Хато билан", en: "With errors", ru: "С ошибками" },
+      failed: { uz: "Тугамади", en: "Did not finish", ru: "Не завершено" },
+      missed: { uz: "Бўлмади", en: "Did not run", ru: "Не запускалось" },
+      running: { uz: "Ҳозир ишлаяпти", en: "Running", ru: "Идёт" },
+      pending: { uz: "Кутилмоқда", en: "Waiting", ru: "Ожидается" },
+      off: { uz: "Режада йўқ", en: "Not due", ru: "Не по плану" },
+      none: { uz: "Маълумот йўқ", en: "No data", ru: "Нет данных" },
+    } as Record<Cell, L>,
+  },
+
+  people: {
+    title: { uz: "Ҳозир — бот базасидан", en: "Right now — from the bot's records", ru: "Сейчас — из записей бота" },
+    active: { uz: "фаол ходим", en: "active staff", ru: "активных сотрудников" },
+    onBot: { uz: "ботга уланган", en: "connected to the bot", ru: "подключены к боту" },
+    blockedBot: { uz: "ботни блоклаган", en: "blocked the bot", ru: "заблокировали бота" },
+    dataAccess: { uz: "компания маълумотига рухсат", en: "with company data access", ru: "с доступом к данным компании" },
+    pending: { uz: "кутилаётган сўров", en: "pending requests", ru: "ожидающих заявок" },
+    refused: { uz: "рад этилган уриниш (24 соат)", en: "refused attempts (24 h)", ru: "отклонённых попыток (24 ч)" },
+    footer: {
+      uz: "Фақат сонлар: исм, рол ёки ким нима қилгани бу ерда кўрсатилмайди.",
+      en: "Counts only: no names, roles or who did what.",
+      ru: "Только количества: без имён, ролей и того, кто что сделал.",
+    },
+  },
+
+  inspector: {
+    live: { uz: "Жонли", en: "Live", ru: "Вживую" },
+    lastOk: { uz: "Охирги муваффақият", en: "Last success", ru: "Последний успех" },
+    lastFailed: { uz: "Охирги хато", en: "Last failure", ru: "Последняя ошибка" },
+    day24: { uz: "24 соатда", en: "Last 24 h", ru: "За 24 ч" },
+    chart: { uz: "30 кун: амаллар ва хатолар", en: "30 days: actions and failures", ru: "30 дней: действия и ошибки" },
+  },
+};

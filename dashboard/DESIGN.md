@@ -109,6 +109,9 @@ Body is 15 px (between macOS 13 and iOS 17) because the Hub is used on desktops 
 | **Command palette** | Spotlight-style centred field + results list | — | `role=combobox` + `listbox`, ↑ ↓ ↵ Esc |
 | **Switch** | 51 × 31 track, green on | on, off, focus | `role=switch`, `aria-checked` |
 | **Buttons** | filled (`--tint-fill`), tinted (tint 12 %), plain (tint text), gray (`--fill-2`) | hover, pressed, disabled 40 % | real `button` / `a` |
+| **Day bars** (`charts/DailyBars.tsx`, 12.12) | stacked columns per day, ≤ 18 px, 4 px rounded data end, square at the baseline, 2 px surface gap between parts; 3 hairline grid lines; ticks every 7 days ending «Бугун»; done `--blue`, failed `--red` (both pass the CVD check in light and dark) | hover / arrow keys pick a day, the others dim to 45 %; readout values first | `role=img` + label, ←/→/Home/End, a **table view** twin (`DayTable`) |
+| **Run history** (`charts/RunHeatmap.tsx`) | rows = jobs, 16 px cells per day, row names pinned while it scrolls (phones open on today) | done green · with errors orange + white dash · did not finish / did not run red + white × · running blue + dot · waiting outline · not due `--fill-3` · no data hairline | colour is never alone (glyphs + legend + readout); arrow keys move the cell; a screen-reader table |
+| **Freshness tile** | icon tile, source name, dot + word (Fresh · Late · Stopped · Never arrived · On arrival · Not set up), last delivery with age, 24-hour counts | opens the platform's panel | the word always present |
 
 ## Writing
 

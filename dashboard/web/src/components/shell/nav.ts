@@ -18,6 +18,7 @@ export const NAV: NavItem[] = [
   { href: "/map", label: S.nav.map, icon: "nodes", tint: "teal", tab: true },
   { href: "/automations", label: S.nav.automations, icon: "clock", tint: "orange", tab: true },
   { href: "/access", label: S.nav.access, icon: "shield", tint: "green", tab: true },
+  { href: "/changes", label: S.nav.changes, icon: "list", tint: "purple", tab: false },
   { href: "/settings", label: S.nav.settings, icon: "gear", tint: "gray", tab: false },
 ];
 

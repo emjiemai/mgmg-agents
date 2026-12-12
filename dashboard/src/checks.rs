@@ -218,6 +218,7 @@ pub fn connector_info(env: &Env, platforms: &[Platform]) -> Vec<ConnectorInfo> {
 pub struct Checker {
     client: reqwest::Client,
     timeout: Duration,
+    system_proxy: bool,
 }
 
 impl Default for Checker {
@@ -233,7 +234,12 @@ impl Checker {
         if !system_proxy {
             builder = builder.no_proxy();
         }
-        Self { client: builder.build().expect("HTTP client"), timeout }
+        Self { client: builder.build().expect("HTTP client"), timeout, system_proxy }
+    }
+
+    /// Whether this checker honours HTTP(S)_PROXY (the feed client follows the same choice).
+    pub fn uses_system_proxy(&self) -> bool {
+        self.system_proxy
     }
 
     /// GET a URL as JSON, within the time limit, reading at most [`MAX_BODY_BYTES`]. Never fails.

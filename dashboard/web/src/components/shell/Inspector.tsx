@@ -2,6 +2,7 @@
 
 import { useCallback, useRef } from "react";
 
+import { PLATFORM_SERIES } from "@/lib/feed";
 import { fill } from "@/lib/i18n";
 import { linkedPlatforms } from "@/lib/map";
 import { CATEGORY_NAMES, DIRECTION_NAMES, PLATFORM_BY_ID } from "@/lib/platforms";
@@ -10,6 +11,7 @@ import { S } from "@/lib/strings";
 import { formatClock } from "@/lib/time";
 import { useHub } from "../hub-context";
 import { useDialog } from "../ui/controls";
+import { PlatformLive } from "../views/LiveBlocks";
 import { Icon } from "../ui/icons";
 import { IconButton, IconTile, InsetGroup, LinkButton, Row, StatusBadge, StatusDot } from "../ui/primitives";
 
@@ -21,7 +23,7 @@ export function Inspector() {
 }
 
 function InspectorPanel({ id, onClose }: { id: string; onClose: () => void }) {
-  const { t, lang, health, status, links, inspect } = useHub();
+  const { t, lang, health, status, feed, links, inspect } = useHub();
   const panel = useRef<HTMLDivElement>(null);
   const close = useCallback(() => onClose(), [onClose]);
   useDialog(panel, close);
@@ -30,6 +32,8 @@ function InspectorPanel({ id, onClose }: { id: string; onClose: () => void }) {
   if (!platform) return null;
   const state = health(platform);
   const live = status?.results[platform.id];
+  const series = PLATFORM_SERIES[platform.id];
+  const hasFeed = Boolean(feed && series && (series.source ? feed.sources?.some((s) => s.id === series.source) : feed.agents?.some((a) => a.id === series.agent)));
   const connector = status?.connectors.find((c) => c.platformIds.includes(platform.id));
   const linked = linkedPlatforms(platform.id)
     .map((pid) => PLATFORM_BY_ID.get(pid))
@@ -102,6 +106,9 @@ function InspectorPanel({ id, onClose }: { id: string; onClose: () => void }) {
               {platform.access && <Row title={t(S.inspector.access)} subtitle={t(platform.access)} />}
             </InsetGroup>
 
+            {hasFeed && feed && series && <PlatformLive feed={feed} source={series.source} agent={series.agent} />}
+
+            {(platform.probe || !hasFeed) && (
             <InsetGroup header={t(S.inspector.live)}>
               {!platform.probe ? (
                 <li className="px-4 py-3 text-subhead text-label-2">{t(S.inspector.liveNone)}</li>
@@ -138,6 +145,7 @@ function InspectorPanel({ id, onClose }: { id: string; onClose: () => void }) {
                 <li className="px-4 py-3 text-subhead text-label-2">{t(S.status.checking)}</li>
               )}
             </InsetGroup>
+            )}
 
             {linked.length > 0 && (
               <InsetGroup header={t(S.inspector.linked)}>

@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { feedLive, mergeLive, type Feed, type FeedPayload } from "@/lib/feed";
 import { HTML_LANG, isTheme, LANG_COOKIE, localePath, stripLang, THEME_COOKIE, type L, type Lang, type Theme } from "@/lib/i18n";
 import { PLATFORMS, type Health, type Platform } from "@/lib/platforms";
 import { effectiveHealth, summarize, type ResolvedLink, type StatusPayload, type Summary } from "@/lib/status";
@@ -20,6 +21,9 @@ interface HubState {
   theme: Theme;
   setTheme: (theme: Theme) => void;
   status: StatusPayload | null;
+  /** The Command Center's own counts and times (null until the first answer, or when not connected). */
+  feed: Feed | null;
+  feedPayload: FeedPayload | null;
   checking: boolean;
   refresh: () => void;
   health: (platform: Platform) => Health;
@@ -46,6 +50,7 @@ export function HubProvider({ lang, children }: { lang: Lang; children: ReactNod
   // the state catches up right after hydration.
   const [theme, setThemeState] = useState<Theme>("system");
   const [status, setStatus] = useState<StatusPayload | null>(null);
+  const [feedPayload, setFeedPayload] = useState<FeedPayload | null>(null);
   const [checking, setChecking] = useState(true);
   const [inspected, setInspected] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -56,9 +61,19 @@ export function HubProvider({ lang, children }: { lang: Lang; children: ReactNod
     const controller = new AbortController();
     inflight.current = controller;
     setChecking(true);
+    const readFeed = async () => {
+      try {
+        const response = await fetch("/api/feed", { signal: controller.signal, cache: "no-store" });
+        if (response.ok) setFeedPayload((await response.json()) as FeedPayload);
+      } catch {
+        // keep the last good feed; every live block falls back to the declared catalog
+      }
+    };
     try {
+      const feedDone = readFeed();
       const response = await fetch(`/api/status${fresh ? "?fresh=1" : ""}`, { signal: controller.signal, cache: "no-store" });
       if (response.ok) setStatus((await response.json()) as StatusPayload);
+      await feedDone;
     } catch {
       // keep the last good answer; the declared catalog still shows
     } finally {
@@ -135,7 +150,8 @@ export function HubProvider({ lang, children }: { lang: Lang; children: ReactNod
   }, []);
 
   const value = useMemo<HubState>(() => {
-    const results = status?.results ?? {};
+    const feed = feedPayload?.available && feedPayload.feed?.version === 1 ? feedPayload.feed : null;
+    const results = mergeLive(status?.results ?? {}, feedLive(feed));
     return {
       lang,
       setLang,
@@ -144,6 +160,8 @@ export function HubProvider({ lang, children }: { lang: Lang; children: ReactNod
       theme,
       setTheme,
       status,
+      feed,
+      feedPayload,
       checking,
       refresh: () => void load(true),
       health: (platform: Platform) => effectiveHealth(platform.declared, results[platform.id]),
@@ -154,7 +172,7 @@ export function HubProvider({ lang, children }: { lang: Lang; children: ReactNod
       paletteOpen,
       setPaletteOpen,
     };
-  }, [lang, setLang, theme, setTheme, status, checking, load, inspected, paletteOpen]);
+  }, [lang, setLang, theme, setTheme, status, feedPayload, checking, load, inspected, paletteOpen]);
 
   return <HubContext.Provider value={value}>{children}</HubContext.Provider>;
 }

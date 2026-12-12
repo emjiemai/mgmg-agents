@@ -16,19 +16,22 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use crate::assets;
 use crate::catalog::CATALOG_JSON;
 use crate::checks::{Checker, Env};
+use crate::feed::{FEED_TIMEOUT, FeedService};
 use crate::gate::{Gate, REALM};
 use crate::status::StatusService;
 
 #[derive(Clone)]
 pub struct AppState {
     pub status: Arc<StatusService>,
+    pub feed: Arc<FeedService>,
     pub gate: Option<Arc<Gate>>,
 }
 
 impl AppState {
     pub fn new(env: Env, checker: Checker) -> Self {
         let gate = Gate::from_env(&env).map(Arc::new);
-        Self { status: Arc::new(StatusService::new(checker, env)), gate }
+        let feed = Arc::new(FeedService::from_env(&env, FEED_TIMEOUT, checker.uses_system_proxy()));
+        Self { status: Arc::new(StatusService::new(checker, env)), feed, gate }
     }
 }
 
@@ -47,6 +50,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/status", get(status))
         .route("/api/platforms", get(platforms))
+        .route("/api/feed", get(feed))
         .route("/api/{*rest}", any(api_not_found))
         .fallback(assets::serve)
         .layer(middleware::from_fn_with_state(state.clone(), require_sign_in));
@@ -90,6 +94,11 @@ struct StatusQuery {
 
 async fn status(State(state): State<AppState>, Query(query): Query<StatusQuery>) -> impl IntoResponse {
     let payload = state.status.get(query.fresh.as_deref() == Some("1")).await;
+    ([(header::CACHE_CONTROL, "no-store")], Json(payload))
+}
+
+async fn feed(State(state): State<AppState>) -> impl IntoResponse {
+    let payload = state.feed.get().await;
     ([(header::CACHE_CONTROL, "no-store")], Json(payload))
 }
 

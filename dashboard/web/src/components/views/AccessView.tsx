@@ -6,6 +6,7 @@ import { useHub } from "../hub-context";
 import { Page } from "../ui/Page";
 import { Icon } from "../ui/icons";
 import { Card, IconTile, InsetGroup, Row, cx } from "../ui/primitives";
+import { PeopleCard } from "./LiveBlocks";
 
 const LEVEL_TEXT: Record<Level, string> = {
   full: "text-label",
@@ -36,9 +37,10 @@ function LevelCell({ level, scope }: { level: Level; scope?: string }) {
 }
 
 export function AccessView() {
-  const { t } = useHub();
+  const { t, feed } = useHub();
   return (
     <Page title={t(S.nav.access)} lead={t(S.access.lead)}>
+      {feed?.people && <PeopleCard feed={feed} />}
       <section aria-labelledby="protect-title">
         <h2 id="protect-title" className="px-4 pb-1.5 text-footnote font-medium uppercase tracking-[0.04em] text-label-2">
           {t(S.access.protections)}

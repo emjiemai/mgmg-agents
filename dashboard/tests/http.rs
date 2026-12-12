@@ -20,12 +20,31 @@ use tower::ServiceExt;
 struct Upstream {
     base: String,
     omai_hits: Arc<AtomicUsize>,
+    feed_hits: Arc<AtomicUsize>,
 }
 
 async fn upstream() -> Upstream {
     let omai_hits = Arc::new(AtomicUsize::new(0));
     let hits = omai_hits.clone();
+    let feed_hits = Arc::new(AtomicUsize::new(0));
+    let fed = feed_hits.clone();
     let app = Router::new()
+        .route(
+            "/mgmg/hub/feed",
+            get(move |headers: HeaderMap| {
+                let fed = fed.clone();
+                async move {
+                    fed.fetch_add(1, Ordering::SeqCst);
+                    let key = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
+                    if key == Some("Bearer k1") {
+                        (StatusCode::OK, axum::Json(json!({"version": 1, "today": "2026-12-12", "days": []})))
+                    } else {
+                        (StatusCode::UNAUTHORIZED, axum::Json(json!({"detail": "unauthorized"})))
+                    }
+                }
+            }),
+        )
+        .route("/old/hub/feed", get(|| async { axum::Json(json!({"version": 99})) }))
         .route("/mgmg/health", get(|| async { axum::Json(json!({"status": "ok", "database": true})) }))
         .route(
             "/omai/health",
@@ -51,7 +70,7 @@ async fn upstream() -> Upstream {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    Upstream { base: format!("http://{address}"), omai_hits }
+    Upstream { base: format!("http://{address}"), omai_hits, feed_hits }
 }
 
 fn env(pairs: &[(&str, &str)]) -> Env {
@@ -227,4 +246,52 @@ async fn serves_the_pages() {
 
     let compressed = Request::get("/en").header(header::ACCEPT_ENCODING, "br").body(Body::empty()).unwrap();
     assert_eq!(call(&app, compressed).await.1[header::CONTENT_ENCODING], "br");
+}
+
+#[tokio::test]
+async fn feed_is_read_with_the_key_and_cached() {
+    let up = upstream().await;
+    let app = app(env(&[("MGMG_API_URL", &format!("{}/mgmg", up.base)), ("HUB_FEED_SECRET", "k1")]));
+    let (status, headers, body) = call(&app, get_req("/api/feed")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(payload["available"], true);
+    assert_eq!(payload["stale"], false);
+    assert_eq!(payload["feed"]["today"], "2026-12-12");
+    assert!(payload["fetchedAt"].as_str().unwrap().ends_with('Z'));
+    // the key never comes back to the browser
+    assert!(!String::from_utf8_lossy(&body).contains("k1"));
+    // one fetch a minute whoever asks
+    call(&app, get_req("/api/feed")).await;
+    assert_eq!(up.feed_hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn feed_failures_are_named_never_raised() {
+    let up = upstream().await;
+    let wrong = app(env(&[("MGMG_API_URL", &format!("{}/mgmg", up.base)), ("HUB_FEED_SECRET", "nope")]));
+    let (status, _, body) = call(&wrong, get_req("/api/feed")).await;
+    assert_eq!(status, StatusCode::OK);
+    let payload: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((payload["available"].clone(), payload["reason"].clone()), (json!(false), json!("refused")));
+
+    let missing = app(env(&[("MGMG_API_URL", &format!("{}/none", up.base)), ("HUB_FEED_SECRET", "k1")]));
+    let payload: Value = serde_json::from_slice(&call(&missing, get_req("/api/feed")).await.2).unwrap();
+    assert_eq!(payload["reason"], "not-enabled");
+
+    let newer = app(env(&[("MGMG_API_URL", &format!("{}/old", up.base)), ("HUB_FEED_SECRET", "k1")]));
+    let payload: Value = serde_json::from_slice(&call(&newer, get_req("/api/feed")).await.2).unwrap();
+    assert_eq!(payload["reason"], "bad-answer");
+
+    let off = app(env(&[("MGMG_API_URL", &format!("{}/mgmg", up.base))]));
+    let payload: Value = serde_json::from_slice(&call(&off, get_req("/api/feed")).await.2).unwrap();
+    assert_eq!(payload["reason"], "not-configured");
+}
+
+#[tokio::test]
+async fn feed_sits_behind_the_gate() {
+    let app = app(env(&[("HUB_USERNAME", "u"), ("HUB_PASSWORD", "p")]));
+    let (status, _, _) = call(&app, get_req("/api/feed")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

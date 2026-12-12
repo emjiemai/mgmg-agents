@@ -23,6 +23,7 @@ async fn main() -> ExitCode {
     let host: IpAddr = env.get("HOST").and_then(|h| h.parse().ok()).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let address = SocketAddr::new(host, port);
     let gate_on = gate_config(&env) == GateConfig::On;
+    let feed_on = emjiem_hub::feed::feed_target(&env).is_some();
     let app = router(AppState::new(env, Checker::default()));
 
     let listener = match tokio::net::TcpListener::bind(address).await {
@@ -32,7 +33,11 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("EMJIEM Hub on http://{address} (sign-in {})", if gate_on { "on" } else { "off" });
+    println!(
+        "EMJIEM Hub on http://{address} (sign-in {}, live feed {})",
+        if gate_on { "on" } else { "off" },
+        if feed_on { "on" } else { "off" }
+    );
 
     if let Err(error) = axum::serve(listener, app).with_graceful_shutdown(shutdown()).await {
         eprintln!("server error: {error}");

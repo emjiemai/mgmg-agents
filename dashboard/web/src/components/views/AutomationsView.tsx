@@ -2,27 +2,45 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { FRESHNESS_HEALTH, freshness, stamp, todayEvidence, type Freshness } from "@/lib/feed";
+import { fill } from "@/lib/i18n";
+import { LS } from "@/lib/live-strings";
 import { DAILY, nextEvent, REPEATING, runningNow, timeSlots, WEEKLY } from "@/lib/schedule";
 import { S } from "@/lib/strings";
-import { formatClock, minutesToClock, tashkentMinutes } from "@/lib/time";
+import { formatClock, formatCount, minutesToClock, tashkentMinutes } from "@/lib/time";
 import { useHub, useNow } from "../hub-context";
 import { Page } from "../ui/Page";
 import { Card, IconTile, InsetGroup, Row, cx, tintVar } from "../ui/primitives";
+import { EvidenceMark, FeedNotice, StateWord } from "./LiveBlocks";
+import { RunHistory } from "./RunHistory";
 
 const START = 7 * 60;
 const END = 23 * 60;
 const pct = (m: number) => `${((Math.min(END, Math.max(START, m)) - START) / (END - START)) * 100}%`;
 
 export function AutomationsView() {
-  const { t } = useHub();
+  const { t, feed } = useHub();
   // Static page: the clock is only known in the browser, so nothing is "next" or "past" until then.
   const now = useNow();
   const minutes = now ? tashkentMinutes(now) : null;
   const upcoming = minutes === null ? null : nextEvent(minutes);
   const running = new Set(minutes === null ? [] : runningNow(minutes).map((e) => e.id));
+  const evidence = feed && minutes !== null ? todayEvidence(feed, minutes) : {};
+  // live "last run" for the repeating jobs the system records (the IT PC's mirror and OMAI keep their own)
+  const repeatingLive: Record<string, { state: Freshness; line: string }> = {};
+  for (const [jobId, sourceId] of [
+    ["sap-push", "sap"],
+    ["lead-crawl", "crawler"],
+  ] as const) {
+    const source = feed?.sources?.find((x) => x.id === sourceId);
+    if (!source || !now) continue;
+    const extra = source.new24h ? ` · ${fill(t(LS.fresh.newItems), { n: formatCount(source.new24h) })}` : "";
+    repeatingLive[jobId] = { state: freshness(source, now).state, line: `${t(LS.fresh.last)} ${stamp(source.lastOkAt)}${extra}` };
+  }
 
   return (
     <Page title={t(S.nav.automations)} lead={t(S.automations.lead)}>
+      <FeedNotice />
       <DayTrack minutes={minutes} clock={now ? formatClock(now) : "—"} />
 
       <InsetGroup header={t(S.automations.daily)}>
@@ -49,6 +67,7 @@ export function AutomationsView() {
                       {isNext && (
                         <span className="rounded-full bg-tint-fill px-2 py-px text-caption font-semibold text-white">{t(S.overview.next)}</span>
                       )}
+                      {past && evidence[event.id] && <EvidenceMark evidence={evidence[event.id]!} />}
                       {running.has(event.id) && (
                         <span className="rounded-full bg-[color-mix(in_srgb,var(--green)_18%,transparent)] px-2 py-px text-caption font-semibold text-green-text">
                           {t(S.overview.runningNow)}
@@ -68,6 +87,8 @@ export function AutomationsView() {
           })}
       </InsetGroup>
 
+      {feed && minutes !== null && <RunHistory feed={feed} minutes={minutes} />}
+
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         <InsetGroup header={t(S.automations.repeating)}>
           {REPEATING.map((job) => (
@@ -75,10 +96,12 @@ export function AutomationsView() {
               key={job.id}
               leading={<IconTile icon={job.icon} tint={job.tint} size={30} />}
               title={t(job.title)}
-              subtitle={t(job.every)}
+              subtitle={repeatingLive[job.id] ? `${t(job.every)} · ${repeatingLive[job.id]!.line}` : t(job.every)}
               inset={62}
               trailing={
-                job.paused ? (
+                repeatingLive[job.id] ? (
+                  <StateWord health={FRESHNESS_HEALTH[repeatingLive[job.id]!.state]} word={t(LS.fresh.states[repeatingLive[job.id]!.state])} />
+                ) : job.paused ? (
                   <span className="rounded-full bg-[color-mix(in_srgb,var(--orange)_16%,transparent)] px-2 py-0.5 text-footnote font-semibold text-orange-text">
                     {t(job.paused)}
                   </span>
