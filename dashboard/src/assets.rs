@@ -17,14 +17,14 @@ pub struct Pages;
 
 pub const LANGS: [&str; 3] = ["uz", "en", "ru"];
 pub const DEFAULT_LANG: &str = "uz";
-const APP_ROUTES: [&str; 6] = ["platforms", "map", "automations", "access", "changes", "settings"];
+const APP_ROUTES: [&str; 7] = ["platforms", "map", "automations", "access", "changes", "settings", "me"];
 
 /// Were the pages built before the server was compiled?
 pub fn embedded() -> bool {
     Pages::get("index.html").is_some()
 }
 
-fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()

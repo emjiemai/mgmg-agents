@@ -2200,3 +2200,10 @@ CREATE TABLE IF NOT EXISTS greetings_sent (
 
 -- AIPRO moved to its own service on 2026-11-28 (emjiemai/AIPRO, own database aipro-db). The aipro_* tables
 -- this schema used to create stay in mgmg-db unused (never switched on, so empty); drop them by hand once checked.
+
+-- Personal windows in the EMJIEM Hub (2026-12-14, integrations/hub/access.py): a /sahifa link works once — the first
+-- time the Hub trades it for a session, its SHA-256 goes here. Rows older than two days are deleted (links live 15 min).
+CREATE TABLE IF NOT EXISTS hub_links_used (
+    digest   TEXT         PRIMARY KEY,
+    used_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
+);

@@ -22,6 +22,7 @@ Russian are one tap away (`/uz/…`, `/en/…`, `/ru/…`). See [DESIGN.md](DESI
 | **Access** `/uz/access` | Live counts (staff, on the bot, blocked it, data access, pending, refused), who sees which system's data, and how access is granted and closed |
 | **Changes** `/uz/changes` | Every change from the README change log, the running version, the database's size and largest tables |
 | **Settings** `/uz/settings` | Appearance, language, live-check configuration |
+| **My page** `/uz/me` (14.12) | **Not part of the IT Hub** — a person's own window, opened from OPS Manager Bot's `/sahifa` link (no Hub password): «what matters today» with AI advice, their own day; the Director also the company board and the system, the Garmin manager his team. Content and who sees what come from mgmg-api (`GET /hub/me`), decided by role on every read |
 
 Live parts need `MGMG_API_URL` + `HUB_FEED_SECRET`; without them the pages show the declared catalog and say the
 live data is not connected. Counts, times and technical names only — no amounts, names or message text.
@@ -75,7 +76,7 @@ them before `cargo run`).
 | `OPS_BOT_USERNAME`, `ADMIN_BOT_USERNAME`, `OMAI_BOT_USERNAME` | Telegram bot usernames for "Open in Telegram" |
 | `GARMIN_BOT_URL` | Garmin AI bot link |
 | `HUB_PUBLIC_STATUS` | `off` skips the Render / GitHub status pages |
-| `HUB_USERNAME`, `HUB_PASSWORD` | Optional HTTP Basic sign-in for the whole Hub (`/api/health` stays open). Set both or neither: the server will not start with only one |
+| `HUB_USERNAME`, `HUB_PASSWORD` | Optional HTTP Basic sign-in for the whole Hub (`/api/health` and the personal window — `/enter`, `/api/me`, `/me` pages and their static files — stay open). Set both or neither: the server will not start with only one |
 | `HUB_FEED_SECRET` | Key for mgmg-api's `GET /hub/feed` (live counts, run history, errors, changes). With `MGMG_API_URL` set it turns the live blocks on; the pages read it through `/api/feed`, never the key. On Render it is copied from mgmg-api |
 | `PORT`, `HOST` | Where the server listens (default `0.0.0.0:3000`). Hosts set `PORT` themselves |
 
@@ -152,4 +153,7 @@ docker run -p 3000:3000 --env-file .env emjiem-hub
 | `GET /api/status` | Live check results, resolved links, and which connectors are configured (never their values). `?fresh=1` skips the cache (at most once every 5 s) |
 | `GET /api/platforms` | The catalog as JSON |
 | `GET /api/feed` | mgmg-api's live feed (`/hub/feed`: sources, run history, activity, errors, work, people, database, changes — counts and times only), read with `HUB_FEED_SECRET`, cached a minute: `{ available, reason?, fetchedAt?, stale, feed? }`. `reason` names a failure (`not-configured`, `not-enabled`, `refused`, `timeout`, `unreachable`, `http-error`, `too-large`, `bad-answer`); the last good answer is kept 30 minutes with `stale: true` |
+| `GET /enter?t=…` | A bot link: traded at mgmg-api (`POST /hub/session`, key `HUB_FEED_SECRET`) for a 12-hour session kept in an HttpOnly, Secure, SameSite=Lax cookie `hub_me`; then 303 to `/{lang}/me` (a refused link → `/{lang}/me?e=expired|inactive|unavailable`). Open — no Hub sign-in |
+| `GET /api/me?days=7\|30\|90&lang=uz\|en\|ru` | The person's windows from mgmg-api (`GET /hub/me` with the session): 200; 401 `no-session` / `expired`; 403 `inactive` (the cookie is cleared); 502 `unavailable`. Open — the session is the key |
+| `POST /api/me/logout` | 204, the cookie cleared |
 | `GET /api/health` | `{ "status": "ok", "service": "emjiem-hub", "version": "…", "feed": "ok" }` — open (the host's health check), always 200. `feed` is one word about the live feed, never data: `ok`, `partial` (answered, but some sections failed on mgmg-api — the Today page names them), `not-configured`, `not-checked`, `checking` or the last failure's reason. The server fetches the feed once at start (again after 1, 2, 4, 8, 16 minutes while it fails) |

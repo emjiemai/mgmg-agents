@@ -1400,6 +1400,10 @@ async def _handle_message(message: dict[str, Any], run_id: uuid.UUID, background
     if excused_outcome is not None:
         return excused_outcome
 
+    # /sahifa — everyone: their own window in the EMJIEM Hub, a one-time link (integrations/hub/, 2026-12-14).
+    if (message.get("text") or "").strip().lower() in HUB_COMMANDS:
+        return await _send_hub_link(employee, run_id)
+
     if employee["role"] != DIRECTOR_ROLE:
         return await _handle_employee_message(employee, message, run_id, background)
 
@@ -2392,6 +2396,7 @@ async def _handle_save_as_report(relay_id: str, callback: dict[str, Any], run_id
 
 
 PULSE_COMMANDS = ("/pulse", "/пулс")
+HUB_COMMANDS = ("/sahifa", "/саҳифа")  # = integrations/hub/access.COMMANDS
 RECONCILE_COMMANDS = ("/farqlar", "/фарқлар", "/sverka", "/сверка")  # = reconcile.run.COMMANDS (selfcheck)
 PLAN_COMMANDS = ("/reja", "/режа")  # the Director: the month's plans against SAP (plan_facts.py, 02.11)
 
@@ -2403,10 +2408,33 @@ async def _send_pulse_link(telegram_user_id: int, run_id: uuid.UUID) -> str:
     if not settings.public_url:
         await _reply(telegram_user_id, run_id, "PULSE манзили созланмаган.")
         return "pulse_no_url"
-    keyboard = {"inline_keyboard": [[{"text": "PULSE", "url": access.link(telegram_user_id)}]]}
-    await _reply(telegram_user_id, run_id, f"PULSE · ҳавола {access.LINK_MINUTES} дақиқа ишлайди", keyboard)
+    from integrations.hub import access as hub_access
+
+    rows = [[{"text": "PULSE", "url": access.link(telegram_user_id)}]]
+    if hub_access.hub_url():  # the menu stays /pulse only (19.11): the personal window rides under it (2026-12-14)
+        rows.append([{"text": "EMJIEM Hub · менинг саҳифам", "url": hub_access.link(telegram_user_id)}])
+        hub_access.wake()
+    await _reply(telegram_user_id, run_id, f"PULSE · ҳавола {access.LINK_MINUTES} дақиқа ишлайди", {"inline_keyboard": rows})
     await log_action(agent=AGENT, action="pulse_link", target_system="telegram", status="success", run_id=run_id, mode="notify")
     return "pulse_link"
+
+
+async def _send_hub_link(employee: dict[str, Any], run_id: uuid.UUID) -> str:
+    """/sahifa: a button to this person's own window in the EMJIEM Hub (integrations/hub/, 2026-12-14) — signed for
+    them, works once and ``LINK_MINUTES``; what it shows is decided by their role on the server, every time."""
+    from integrations.hub import access as hub_access
+
+    telegram_user_id = int(employee["telegram_user_id"])
+    if not hub_access.hub_url():
+        await _reply(telegram_user_id, run_id, "Шахсий саҳифа ҳали созланмаган — IT бўлимига хабар беринг.")
+        return "hub_no_url"
+    hub_access.wake()  # the Hub sleeps on the free plan: it wakes while this message is read
+    keyboard = {"inline_keyboard": [[{"text": "Менинг саҳифам", "url": hub_access.link(telegram_user_id)}]]}
+    await _reply(telegram_user_id, run_id,
+                 f"Шахсий саҳифангиз: фақат сиз учун. Ҳавола бир марта ва {hub_access.LINK_MINUTES} дақиқа ишлайди — "
+                 "уни бошқаларга юборманг.", keyboard)
+    await log_action(agent=AGENT, action="hub_link", target_system="telegram", status="success", run_id=run_id, mode="notify")
+    return "hub_link"
 
 
 async def _send_competitors(telegram_user_id: int, run_id: uuid.UUID) -> None:

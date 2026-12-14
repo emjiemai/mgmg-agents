@@ -184,6 +184,9 @@ class Settings(BaseSettings):
     # --- EMJIEM Hub (GET /hub/feed, integrations/api/hub_feed.py, 2026-12-12) ---
     # Render generates it on mgmg-api and copies it into the Hub (render.yaml); empty = /hub/feed doesn't exist.
     hub_feed_secret: SecretStr = SecretStr("")
+    # Personal windows (/sahifa, integrations/hub/, 2026-12-14): the Hub's public address for the one-time links;
+    # empty = /sahifa says the page isn't set up. The Hub trades a link for a session with HUB_FEED_SECRET.
+    hub_public_url: str = ""
 
     # --- Telegram ---
     # Every scheduled agent (CEO Daily Brief, Receivables, Lead Agent) sends

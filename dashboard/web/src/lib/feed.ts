@@ -113,6 +113,28 @@ export interface Feed {
   database: { sizeMb: number | null; tables: { name: string; mb: number; rows: number }[] } | null;
   changes: { date: string; title: string; summary: string }[];
   problems: string[];
+  /** What needs IT's attention (2026-12-14, integrations/hub/insights.py): headlines from the data, advice by the AI. */
+  insights?: FeedInsights | null;
+}
+
+export interface FeedNote {
+  fact: string;
+  kind: string;
+  level: "high" | "medium" | "good" | "low";
+  window: string;
+  ref: string;
+  /** The headline, from the data (counts and technical names), in every language. */
+  text: L;
+  /** The AI's advice, checked on mgmg-api; null when it gave none that passed. */
+  advice: L | null;
+}
+
+export interface FeedInsights {
+  source: "ai" | "rules";
+  model: string | null;
+  at: string;
+  total: number;
+  notes: FeedNote[];
 }
 
 export interface FeedPayload {
@@ -459,6 +481,8 @@ export const AGENT_NAMES: Record<string, L> = {
   receivables: { uz: "Дебиторлик", en: "Receivables", ru: "Дебиторка" },
   "tech-report": { uz: "Техник ҳисобот", en: "Technical report", ru: "Технический отчёт" },
   pulse: same("PULSE"),
+  "hub-windows": { uz: "Шахсий саҳифалар", en: "Personal windows", ru: "Личные страницы" },
+  "hub-insights": { uz: "AI маслаҳатлари", en: "AI advice", ru: "Советы AI" },
   "ops-manager-bot": same("OPS Manager Bot"),
   "admin-bot": same("Admin Bot"),
   "sap-gateway-push": { uz: "SAP юбориши", en: "SAP push", ru: "Отправка SAP" },

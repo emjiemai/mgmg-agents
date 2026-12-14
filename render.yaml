@@ -73,6 +73,9 @@ services:
       # generates it once here and copies it into emjiem-hub below on every Blueprint sync. Empty = /hub/feed is 404.
       - key: HUB_FEED_SECRET
         generateValue: true
+      # Personal windows (/sahifa → a one-time link to the Hub, integrations/hub/, 2026-12-14).
+      - key: HUB_PUBLIC_URL
+        value: https://emjiem-hub.onrender.com
 
   # ----------------------------------------------- EMJIEM Hub (dashboard/, 2026-12-11)
   # Every platform the company runs, what state it is in and how they connect: a Rust server with the Next.js pages

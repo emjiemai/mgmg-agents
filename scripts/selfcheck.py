@@ -6668,7 +6668,8 @@ def test_command_menus() -> None:
                    *ops_manager.competitors.COMMANDS, *ops_manager.PULSE_COMMANDS, *ops_manager.excused.COMMANDS,
                    *ops_manager.stock_list.COMMANDS, *ops_manager.lead_tracker.COMMANDS,
                    *ops_manager.RECONCILE_COMMANDS, *ops_manager.duties.COMMANDS,
-                   *ops_manager.PLAN_COMMANDS, *ops_manager.sap_entry.COMMANDS, *ops_manager.duty_review.COMMANDS}
+                   *ops_manager.PLAN_COMMANDS, *ops_manager.sap_entry.COMMANDS, *ops_manager.duty_review.COMMANDS,
+                   *ops_manager.HUB_COMMANDS}
     check_true("every Admin menu command is one Admin Bot handles", all("/" + c in admin_handles for c, _ in menus.ADMIN))
     check_true("every OPS Manager menu command is one it handles",
                all("/" + c in ops_handles for c, _ in menus.EMPLOYEE + menus.DIRECTOR + menus.GARMIN_MANAGER + menus.B2B_SALES + menus.ACCOUNTING))
@@ -16411,6 +16412,411 @@ def test_hub_feed_1212() -> None:
                '"feed": state.feed.health_word()' in hub_app and "fn health_word(&self) -> &'static str" in rust)
 
 
+
+def test_hub_windows_1214() -> None:
+    """14.12.2026: every employee opens their own window in the EMJIEM Hub from OPS Manager Bot (/sahifa): a one-time,
+    15-minute link → a 12-hour session; what the window holds is decided on mgmg-api from the role on every read
+    (the Director: company + system + own day; the Garmin manager: his team + own day; everyone: own day). «What
+    matters»: rules find it and write every number, the AI only advises — no names or amounts reach it, and its
+    advice is checked (no numbers of its own, the fact's own placeholders, Cyrillic, polite)."""
+    print("EMJIEM Hub personal windows (/sahifa, 14.12.2026)")
+    import asyncio
+    import json
+    import re
+    import string
+    import uuid
+    from datetime import date, datetime, timedelta
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+    from pydantic import SecretStr
+
+    from integrations.api import app as api_app
+    from integrations.api import db_viewer, hub_feed, hub_windows
+    from integrations.common.config import settings
+    from integrations.common.timeutil import TASHKENT
+    from integrations.hub import access, insights, windows
+    from integrations.org_bot import ops_manager, screens, store, tone
+    from integrations.pulse import access as pulse_access
+    from integrations.pulse import data as pulse_data
+    from integrations.telegram import menus
+
+    root = Path(__file__).resolve().parent.parent
+    saved = {"webhook": settings.ops_manager_bot_webhook_secret, "hub": settings.hub_public_url,
+             "feed": settings.hub_feed_secret}
+    settings.ops_manager_bot_webhook_secret = SecretStr("selfcheck-webhook")
+    try:
+        # ---- links and sessions: kinds never cross, a link works once
+        link = access.link(777)
+        check("no Hub address: no link address", access.hub_url(), "")
+        settings.hub_public_url = "https://emjiem-hub.onrender.com/"
+        link = access.link(777)
+        token = link.split("?t=", 1)[1]
+        check_true("the link goes to the Hub's /enter", link.startswith("https://emjiem-hub.onrender.com/enter?t="))
+        check("a link carries its person", pulse_access.verify(token, access.LINK), 777)
+        check("a link is not a session", access.session_owner(token), None)
+        check("a PULSE link is not a Hub link", pulse_access.verify(pulse_access.sign(777, "pulse-link", 900), access.LINK), None)
+        session = access.session_token(777)
+        check("a session carries its person", access.session_owner(session), 777)
+        check("a session is not a link", pulse_access.verify(session, access.LINK), None)
+        check("an expired link is refused",
+              pulse_access.verify(pulse_access.sign(777, access.LINK, 60, now=1000.0), access.LINK, now=2000.0), None)
+        check_true("link 15 minutes, session 12 hours", (access.LINK_MINUTES, access.SESSION_HOURS) == (15, 12))
+
+        used: set[str] = set()
+        cleaned: list[str] = []
+
+        async def fake_fetch_one(sql, params=None):
+            if params[0] in used:
+                return None
+            used.add(params[0])
+            return {"digest": params[0]}
+
+        async def fake_execute(sql, params=None):
+            cleaned.append(sql)
+            return 0
+
+        saved_db = (access.fetch_one, access.execute)
+        access.fetch_one, access.execute = fake_fetch_one, fake_execute
+        try:
+            check("a link is traded once", asyncio.run(access.redeem(token)), 777)
+            check("the same link again: refused", asyncio.run(access.redeem(token)), None)
+            check("a forged link: refused before the database",
+                  (asyncio.run(access.redeem(token[:-2] + "xx")), len(used)), (None, 1))
+            check_true("only a digest is stored, old rows are cleared",
+                       token not in used and all(len(d) == 64 for d in used) and "interval '2 days'" in cleaned[0])
+        finally:
+            access.fetch_one, access.execute = saved_db
+
+        # ---- the database: a table for used links, technical (digests and times)
+        schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+        check_true("hub_links_used in the schema and among the technical tables",
+                   "CREATE TABLE IF NOT EXISTS hub_links_used" in schema and "hub_links_used" in db_viewer.TECHNICAL_TABLES)
+        render = (root / "render.yaml").read_text(encoding="utf-8")
+        check_true("render.yaml gives mgmg-api the Hub's address",
+                   "- key: HUB_PUBLIC_URL\n        value: https://emjiem-hub.onrender.com" in render)
+
+        # ---- which windows a role opens
+        def emp(role: str, **extra) -> dict:
+            return {"id": uuid.uuid4(), "telegram_user_id": 100 + len(role), "role": role, "status": "active",
+                    "display_name": "Ali", "full_name": "Алишер Каримов", "address_form": "aka", "lang": "uz", **extra}
+
+        check("the Director: company, system, own day", windows.windows_of(emp("operatsion_direktor")),
+              ["company", "systems", "self"])
+        check("the Garmin manager: his team, own day", windows.windows_of(emp("garmin_manager")), ["team", "self"])
+        check_true("everyone else: only their own day",
+                   all(windows.windows_of(emp(r)) == ["self"] for r in ("b2b_sotuv", "it", "buxgalteriya", "garmin_sotuv", "londry")))
+        check("language: asked, else the person's own", (windows.lang_of(emp("it"), "en"), windows.lang_of(emp("it", lang="ru")),
+                                                           windows.lang_of(emp("it"), "fr")), ("en", "ru", "uz"))
+
+        # ---- today's report in one word
+        at = lambda h, m=0: datetime(2026, 12, 14, h, m, tzinfo=TASHKENT)  # noqa: E731
+        state = windows.report_state
+        check("before 14:00: early", state(emp("b2b_sotuv"), None, at(11), True), "early")
+        check("14:00–22:00, not sent: open", state(emp("b2b_sotuv"), {"status": "asked"}, at(14), True), "open")
+        check("after 22:00, not sent: missed", state(emp("b2b_sotuv"), {"status": "asked"}, at(22, 5), True), "missed")
+        check("sent", state(emp("b2b_sotuv"), {"status": "submitted"}, at(23), True), "sent")
+        check("excused", state(emp("b2b_sotuv"), {"status": "excused"}, at(15), True), "excused")
+        check("not a working day, nothing asked: day off", state(emp("b2b_sotuv"), None, at(15), False), "dayoff")
+        check_true("reports off, the Director and the Garmin manager: off",
+                   state(emp("b2b_sotuv", reports_off=True), None, at(15), True) == "off"
+                   and state(emp("operatsion_direktor"), None, at(15), True) == "off"
+                   and state(emp("garmin_manager"), None, at(15), True) == "off")
+
+        today = date(2026, 12, 14)
+        view = windows.task_view({"code": "T-2026-12-0101", "task_summary": "Ҳисобни\n  тузинг", "status": "sent",
+                                  "due_date": today - timedelta(days=1), "priority": 1}, today)
+        check("a task: code, one-line title, overdue", (view["title"], view["overdue"], view["dueToday"], view["priority"]),
+              ("Ҳисобни тузинг", True, False, 1))
+        check("this month's reports: excused left out, missed only on past days",
+              windows.month_reports([{"report_date": today - timedelta(days=2), "status": "asked"},
+                                     {"report_date": today - timedelta(days=1), "status": "submitted"},
+                                     {"report_date": today - timedelta(days=3), "status": "excused"},
+                                     {"report_date": today, "status": "asked"}], today),
+              {"asked": 3, "sent": 1, "missed": 1})
+
+        now = at(15, 30)
+        source = lambda **kw: {"configured": True, "staleAfterMinutes": 60, **kw}  # noqa: E731
+        check("source words: the web page's rule",
+              [windows.freshness(source(lastOkAt=(now - timedelta(minutes=m)).isoformat()), now) for m in (30, 90, 200)]
+              + [windows.freshness(source(lastOkAt=None), now), windows.freshness(source(configured=False), now),
+                 windows.freshness(source(lastOkAt=now.isoformat(), staleAfterMinutes=0), now)],
+              ["fresh", "late", "stopped", "never", "off", "quiet"])
+        days = [(now.date() - timedelta(days=29 - i)).isoformat() for i in range(30)]
+        sysview = windows.systems_view({"days": days, "sources": [source(id="sap", lastOkAt="2026-11-27T16:44:00+05:00")],
+                                        "activity": {"ok": [1] * 30}, "traffic": {"messages": [2] * 30},
+                                        "errors": {"top": [{"count": 4}, {"count": 3}]}}, now)
+        check("the system window: this month only, sources in a word",
+              (sysview["month"]["actions"], sysview["month"]["messages"], sysview["month"]["days"], sysview["errors7d"],
+               sysview["sources"][0]["state"]), (14, 28, 14, 7, "stopped"))
+
+        # ---- whole windows from fakes: a role never gets a window it doesn't have
+        overview_scopes: list = []
+        board_names = ["Бобур Юсупов", "Дилноза Ахмедова"]
+
+        async def fake_overview(days, roles, ttl=0):
+            overview_scopes.append(roles)
+            return {"asOf": "", "days": days, "index": {"value": 70, "delta": -6, "series": [], "volume": []},
+                    "tickers": [{"key": "sales", "label": "Сотув", "unit": "som", "value": 1_250_000_000.0, "delta": -22.0,
+                                 "spark": []}],
+                    "people": [{"id": "1", "name": board_names[0], "role": "", "business": "office", "score": 40,
+                                "delta": None, "spark": [], "today": None},
+                               {"id": "2", "name": board_names[1], "role": "", "business": "office", "score": 92,
+                                "delta": None, "spark": [], "today": "late"}],
+                    "sectors": [], "sources": {"verifix": False, "sap": True, "billz": True}}
+
+        async def fake_person(pid, days, day, roles):
+            return {"line": [{"d": "2026-12-13", "v": 80, "parts": {"attendance": 100, "report": 100, "tasks": 40}}],
+                    "timeline": [{"t": "09:01", "kind": "in", "label": "Келди", "detail": ""}]}
+
+        async def fake_fetch_all(sql, params=None):
+            if "status NOT IN ('done', 'cancelled')" in sql:
+                return [{"code": "T-2026-12-0101", "task_summary": "Ҳисоб", "status": "sent", "due_date": today - timedelta(days=1),
+                         "priority": 1}]
+            if "AS on_time" in sql:
+                return [{"done": 5, "on_time": 4}]
+            return [{"report_date": today - timedelta(days=1), "status": "submitted", "submitted_at": at(17)}]
+
+        async def fake_day_off(day):
+            return False
+
+        async def fake_cached():
+            return {"days": days, "sources": [source(id="verifix", lastOkAt="2026-11-07T08:00:00+05:00")]}
+
+        async def no_ai(facts, langs, audience):
+            return None
+
+        patches = [(pulse_data, "overview", fake_overview), (pulse_data, "person", fake_person),
+                   (windows, "fetch_all", fake_fetch_all), (store, "is_day_off", fake_day_off),
+                   (hub_feed, "cached", fake_cached), (insights, "ask_ai", no_ai)]
+        originals = [(m, n, getattr(m, n)) for m, n, _ in patches]
+        for m, n, v in patches:
+            setattr(m, n, v)
+        insights._kept.clear()
+        try:
+            boss = asyncio.run(windows.build(emp("operatsion_direktor"), 30, None, now=now))
+            seller = asyncio.run(windows.build(emp("b2b_sotuv", lang="ru"), 30, None, now=now))
+            manager = asyncio.run(windows.build(emp("garmin_manager"), 30, None, now=now))
+
+            async def failing(days, roles, ttl=0):
+                raise RuntimeError("boom")
+            pulse_data.overview = failing
+            broken = asyncio.run(windows.build(emp("operatsion_direktor"), 30, None, now=now))
+        finally:
+            for m, n, v in originals:
+                setattr(m, n, v)
+        check_true("the Director's window: company, system and own day",
+                   boss["windows"] == ["company", "systems", "self"] and boss["company"] and boss["systems"] and "team" not in boss)
+        check_true("an employee's window has only their own day — no board, no system, no names but theirs",
+                   seller["windows"] == ["self"] and not {"company", "team", "systems"} & set(seller)
+                   and not any(n in json.dumps(seller, ensure_ascii=False, default=str) for n in board_names))
+        check("an employee's own task and month", (seller["self"]["tasks"][0]["code"], seller["self"]["counts"]["overdue"],
+                                                    seller["self"]["month"]["tasksDone"]), ("T-2026-12-0101", 1, 5))
+        check("the employee's language is their own", seller["lang"], "ru")
+        check("the Garmin manager's board is his team's", overview_scopes[-1], ("garmin_sotuv",))
+        check_true("the Garmin manager's window: team and own day only",
+                   manager["windows"] == ["team", "self"] and manager["team"] and not {"company", "systems"} & set(manager))
+        check_true("the Director's board is everyone's (scope None)", None in overview_scopes[:3])
+        check_true("a failing window is named, the others stay",
+                   broken["company"] is None and "company" in broken["problems"] and broken["self"] is not None)
+        notes = boss["insights"]["notes"]
+        check_true("the Director's notes: urgent first, names put in on the server",
+                   notes[0]["level"] == "high" and any(board_names[0] in n["text"] for n in notes)
+                   and boss["insights"]["source"] == "rules")
+
+        # ---- the facts the AI sees: no names, no amounts
+        facts = insights.facts_for(emp("operatsion_direktor"), {"company": asyncio.run(fake_overview(30, None)),
+                                                                "self": boss["self"]}, now)
+        public = json.dumps([f.public() for f in facts], ensure_ascii=False)
+        check_true("the AI's facts hold no name and no amount",
+                   not any(n in public for n in board_names) and "1250000000" not in public and "{p1}" in public)
+        it_facts = insights.facts_it({"sources": [source(id="sap", lastOkAt="2026-11-27T16:44:00+05:00")],
+                                      "errors": {"top": [{"agent": "verifix", "system": "verifix", "reason": "HTTP 401",
+                                                          "count": 60}]},
+                                      "schedule": {"enabled": True, "jobs": [{"id": "morning", "from": "08:00", "runs": {}}],
+                                                   "daysOff": []}, "activity": {"ok": [100] * 7 + [10] * 7}}, now)
+        check_true("IT's facts: technical names and counts only",
+                   {f.kind for f in it_facts} >= {"source_stopped", "errors_group", "job_missing", "activity_drop"}
+                   and all(not f.names and not f.amounts for f in it_facts))
+
+        # ---- the AI's advice is checked
+        money_fact = next(f for f in facts if f.kind == "money_down")
+        people_fact = next(f for f in facts if f.kind == "people_low")
+        good = insights.check("Сотув бўлими раҳбаридан қайси мижозлар тўхтаганини сўранг.", money_fact, "uz")
+        check_true("plain advice passes", good is not None)
+        check("advice keeps its fact's person placeholder", insights.check("{p1} билан гаплашинг.", people_fact, "uz"),
+              "{p1} билан гаплашинг.")
+        for text, why in (("Сотув 22% тушди, сабабини сўранг.", "a number of its own"),
+                          ("{a1} камайди, сўранг.", "an amount placeholder"),
+                          ("{p9} билан гаплашинг.", "someone else's placeholder"),
+                          ("Please ask the sales team.", "the wrong script"),
+                          ("Сен бориб сўра.", "an impolite form"),
+                          ("**Муҳим**: сўранг.", "markdown"),
+                          ("ж" * 300, "too long")):
+            check(f"advice with {why} is dropped", insights.check(text, money_fact if "{p" not in text else people_fact, "uz"), None)
+        errors_fact = next(f for f in it_facts if f.kind == "errors_group")
+        check_true("a number from the fact's own hint may be used (HTTP 401)",
+                   insights.check("Лицензия 401 хатоси — Verifix билан гаплашинг.", errors_fact, "uz") is not None)
+
+        # ---- every headline formats in every language; Uzbek polite; hints point at real kinds
+        for kind, words in insights.TEMPLATES.items():
+            keys = {frozenset(k for _, k, _, _ in string.Formatter().parse(words[x]) if k) for x in ("uz", "en", "ru")}
+            check_true(f"headline «{kind}»: the same placeholders in uz / en / ru", len(keys) == 1)
+            fields = next(iter(keys))
+            values = {k: 7 for k in fields if not re.fullmatch(r"[pa]\d+", k)}
+            fact = insights.Fact(kind, kind, "medium", "self", values,
+                                 names={k: "Ism" for k in fields if re.fullmatch(r"p\d+", k)},
+                                 amounts={k: 1000.0 for k in fields if re.fullmatch(r"a\d+", k)})
+            check_true(f"headline «{kind}» fills completely",
+                       all("{" not in insights.fill(insights.fixed(fact, x), fact, x) for x in ("uz", "en", "ru"))
+                       and tone.is_polite(insights.fixed(fact, "uz")))
+        check_true("every hint names a real headline", all(k.split(":")[0] in insights.TEMPLATES for k in insights.HINTS))
+        check("so'm, short", (insights.money(1_250_000_000, "uz"), insights.money(80_000_000, "ru"), insights.money(950, "en")),
+              ("1,25 млрд сўм", "80 млн сум", "950 so'm"))
+
+        # ---- advice is reused while the facts stand; a different person never inherits it; one call per gap
+        calls: list[int] = []
+
+        async def fake_ai(fs, langs, audience):
+            calls.append(len(fs))
+            return {"order": [f.id for f in fs], "advice": {f.id: {"uz": "Бўлим раҳбари билан гаплашинг."} for f in fs}}
+
+        board = asyncio.run(fake_overview(30, None))
+        saved_ai = insights.ask_ai
+        insights.ask_ai = fake_ai
+        insights._kept.clear()
+        try:
+            first = asyncio.run(insights.notes("t", insights.facts_board(board, "company"), ("uz",), "test", 2))
+            board["tickers"][0]["delta"] = -30.0  # a number moves: same facts
+            second = asyncio.run(insights.notes("t", insights.facts_board(board, "company"), ("uz",), "test", 2))
+            board["people"][0]["name"] = "Бошқа Одам"  # a different person: that fact's advice isn't reused
+            third = asyncio.run(insights.notes("t", insights.facts_board(board, "company"), ("uz",), "test", 2))
+        finally:
+            insights.ask_ai = saved_ai
+            insights._kept.clear()
+        money_note = lambda r: next(n for n in r["notes"] if n["kind"] == "money_down")  # noqa: E731
+        people_note = lambda r: next(n for n in r["notes"] if n["kind"] == "people_low")  # noqa: E731
+        check_true("first read: AI advice under each headline", first["source"] == "ai" and money_note(first)["advice"])
+        check_true("a moving number: the same advice, a fresh headline, no new call",
+                   len(calls) == 1 and "30%" in money_note(second)["text"] and money_note(second)["advice"])
+        check_true("a different person: no new call within the gap, and that person's fact goes without the old advice",
+                   len(calls) == 1 and people_note(third)["advice"] is None and money_note(third)["advice"])
+
+        # ---- the routes: the Hub's key, a link once, a removed person refused
+        settings.hub_feed_secret = SecretStr("")
+        client = TestClient(api_app.app)
+        check("no key set: the routes don't exist",
+              (client.post("/hub/session", json={"token": "x"}).status_code, client.get("/hub/me").status_code), (404, 404))
+        settings.hub_feed_secret = SecretStr("k1")
+        key = {"Authorization": "Bearer k1"}
+        check("a wrong key: refused", client.post("/hub/session", json={"token": "x"},
+                                                  headers={"Authorization": "Bearer k2"}).status_code, 401)
+        people = {7: emp("b2b_sotuv"), 8: {**emp("b2b_sotuv"), "status": "revoked"}}
+        logged: list[str] = []
+
+        async def fake_redeem(tok):
+            return {"good": 7, "gone": 8}.get(tok)
+
+        async def fake_person_row(tg):
+            row = people.get(tg)
+            return row if row and row.get("status") == "active" else None
+
+        async def fake_log(**kw):
+            logged.append(kw["action"])
+
+        async def fake_build(employee, days=30, asked_lang=None, now=None):
+            return {"version": 1, "windows": windows.windows_of(employee), "problems": [], "days": days}
+
+        route_patches = [(access, "redeem", fake_redeem), (hub_windows, "_person", fake_person_row),
+                         (hub_windows, "log_action", fake_log), (windows, "build", fake_build)]
+        route_originals = [(m, n, getattr(m, n)) for m, n, _ in route_patches]
+        for m, n, v in route_patches:
+            setattr(m, n, v)
+        hub_windows._viewed.clear()
+        try:
+            entered = client.post("/hub/session", json={"token": "good"}, headers=key)
+            check("a good link: a session, not stored", (entered.status_code, entered.headers.get("cache-control"),
+                                                         access.session_owner(entered.json()["session"])), (200, "no-store", 7))
+            check("a used or forged link: 401 «expired»",
+                  (client.post("/hub/session", json={"token": "used"}, headers=key).json(),), ({"detail": "expired"},))
+            check("a removed person: 403", client.post("/hub/session", json={"token": "gone"}, headers=key).status_code, 403)
+            check("a bad body: 400", client.post("/hub/session", json={"token": 5}, headers=key).status_code, 400)
+            me = client.get("/hub/me?days=7", headers={**key, "X-Hub-Session": access.session_token(7)})
+            check("the window with a session", (me.status_code, me.json()["windows"], me.json()["days"]), (200, ["self"], 7))
+            check("a session of a removed person: 403",
+                  client.get("/hub/me", headers={**key, "X-Hub-Session": access.session_token(8)}).status_code, 403)
+            check("no session: 401 «expired»", client.get("/hub/me", headers=key).json(), {"detail": "expired"})
+            client.get("/hub/me", headers={**key, "X-Hub-Session": access.session_token(7)})
+            check("each entry is logged, views once per half hour", logged, ["window_entered", "window_viewed"])
+        finally:
+            for m, n, v in route_originals:
+                setattr(m, n, v)
+
+        # ---- IT's notes ride in the feed
+        async def tiny_cached():
+            return {"version": 1, "today": "2026-12-14"}
+        saved_cached = hub_feed.cached
+        hub_feed.cached = tiny_cached
+        try:
+            feed = client.get("/hub/feed", headers=key).json()
+        finally:
+            hub_feed.cached = saved_cached
+        check_true("the feed carries IT's notes", "insights" in feed and feed["insights"]["notes"] == [])
+
+        # ---- the bot: /sahifa for everyone; the Director's menu stays /pulse only (19.11), the window rides under it
+        check_true("employees' menu has /sahifa; the Director's and the Garmin manager's stay /pulse only",
+                   "sahifa" in {c for c, _ in menus.EMPLOYEE} and [c for c, _ in menus.DIRECTOR] == ["pulse"]
+                   and [c for c, _ in menus.GARMIN_MANAGER] == ["pulse"])
+        check_true("asked in words: the window is a screen for the Director and the Garmin manager",
+                   "window" in screens.SCREENS and "window" in screens.GARMIN_SCREENS)
+        check("the bot's commands = the Hub's", tuple(ops_manager.HUB_COMMANDS), access.COMMANDS)
+        src = (root / "integrations" / "org_bot" / "ops_manager.py").read_text(encoding="utf-8")
+        check_true("/sahifa is handled before the Director / employee split",
+                   src.index("in HUB_COMMANDS:") < src.index('if employee["role"] != DIRECTOR_ROLE:\n        return await _handle_employee_message'))
+        sent: list = []
+
+        async def fake_reply(tg, run_id, text, keyboard=None):
+            sent.append((tg, text, keyboard))
+
+        async def quiet_log(**kw):
+            return None
+
+        bot_patches = [(ops_manager, "_reply", fake_reply), (ops_manager, "log_action", quiet_log), (access, "wake", lambda: None)]
+        bot_originals = [(m, n, getattr(m, n)) for m, n, _ in bot_patches]
+        for m, n, v in bot_patches:
+            setattr(m, n, v)
+        try:
+            outcome = asyncio.run(ops_manager._send_hub_link({"telegram_user_id": 42}, uuid.uuid4()))
+            settings.hub_public_url = ""
+            no_url = asyncio.run(ops_manager._send_hub_link({"telegram_user_id": 42}, uuid.uuid4()))
+        finally:
+            for m, n, v in bot_originals:
+                setattr(m, n, v)
+        button = sent[0][2]["inline_keyboard"][0][0]
+        check_true("/sahifa: one button with the person's own one-time link, a polite note",
+                   outcome == "hub_link" and button["text"] == "Менинг саҳифам"
+                   and pulse_access.verify(button["url"].split("?t=", 1)[1], access.LINK) == 42
+                   and tone.is_polite(sent[0][1]) and "бир марта" in sent[0][1])
+        check("no Hub address: says so", (no_url, "IT" in sent[1][1]), ("hub_no_url", True))
+
+        # ---- the Hub (Rust + web): the window skips the IT password, nothing else does; its scripts carry no catalog
+        me_rs = (root / "dashboard" / "src" / "me.rs").read_text(encoding="utf-8")
+        app_rs = (root / "dashboard" / "src" / "app.rs").read_text(encoding="utf-8")
+        check_true("the Hub: /enter and /api/me, an HttpOnly Secure cookie, the gate's only exception",
+                   "pub fn is_personal" in me_rs and "HttpOnly; Secure; SameSite=Lax" in me_rs
+                   and 'path == "/api/health" || me::is_personal(path)' in app_rs and '.route("/enter", get(me::enter))' in app_rs)
+        web = root / "dashboard" / "web" / "src"
+        check_true("the web page exists and its code imports nothing of the IT Hub",
+                   (web / "app" / "[lang]" / "me" / "page.tsx").exists()
+                   and not any(re.search(r'from "(\.\./ui/|\.\./charts/|@/lib/feed|@/lib/platforms|@/lib/strings|'
+                                         r'@/components/hub-context|\.\./hub-context)', p.read_text(encoding="utf-8"))
+                               for p in (web / "components" / "me").glob("*.ts*")))
+    finally:
+        settings.ops_manager_bot_webhook_secret = saved["webhook"]
+        settings.hub_public_url = saved["hub"]
+        settings.hub_feed_secret = saved["feed"]
+        insights._kept.clear()
+
 def main() -> int:
     """Run every check.
 
@@ -16496,6 +16902,7 @@ def main() -> int:
         test_omai_access_1202,
         test_dashboard_hub_1211,
         test_hub_feed_1212,
+        test_hub_windows_1214,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

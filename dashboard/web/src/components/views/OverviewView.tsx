@@ -14,7 +14,7 @@ import { useHub, useNow } from "../hub-context";
 import { Page } from "../ui/Page";
 import { Icon } from "../ui/icons";
 import { Card, IconButton, IconTile, InsetGroup, Row, StatusBadge, StatusDot, cx } from "../ui/primitives";
-import { ActivityCard, ChangesCard, ErrorsCard, EvidenceMark, FeedNotice, FreshnessCard, LiveRecord } from "./LiveBlocks";
+import { ActivityCard, AdviceCard, ChangesCard, ErrorsCard, EvidenceMark, FeedNotice, FreshnessCard, LiveRecord } from "./LiveBlocks";
 
 const PRODUCTS = ["pulse", "mgmg", "ops-bot", "omai", "qr-pages", "admin-bot", "aipro", "mgmg-app"];
 
@@ -41,6 +41,7 @@ export function OverviewView() {
     >
       <StateCard />
       <FeedNotice />
+      {feed && <AdviceCard feed={feed} />}
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <InsetGroup

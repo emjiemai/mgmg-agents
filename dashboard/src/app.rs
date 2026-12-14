@@ -6,7 +6,7 @@ use axum::extract::{Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
+use axum::routing::{any, get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
@@ -18,12 +18,14 @@ use crate::catalog::CATALOG_JSON;
 use crate::checks::{Checker, Env};
 use crate::feed::{FEED_TIMEOUT, FeedService};
 use crate::gate::{Gate, REALM};
+use crate::me::{self, ME_TIMEOUT, MeService};
 use crate::status::StatusService;
 
 #[derive(Clone)]
 pub struct AppState {
     pub status: Arc<StatusService>,
     pub feed: Arc<FeedService>,
+    pub me: Arc<MeService>,
     pub gate: Option<Arc<Gate>>,
 }
 
@@ -31,7 +33,8 @@ impl AppState {
     pub fn new(env: Env, checker: Checker) -> Self {
         let gate = Gate::from_env(&env).map(Arc::new);
         let feed = Arc::new(FeedService::from_env(&env, FEED_TIMEOUT, checker.uses_system_proxy()));
-        Self { status: Arc::new(StatusService::new(checker, env)), feed, gate }
+        let me = Arc::new(MeService::from_env(&env, ME_TIMEOUT, checker.uses_system_proxy()));
+        Self { status: Arc::new(StatusService::new(checker, env)), feed, me, gate }
     }
 }
 
@@ -51,6 +54,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/status", get(status))
         .route("/api/platforms", get(platforms))
         .route("/api/feed", get(feed))
+        .route("/api/me", get(me::me))
+        .route("/api/me/logout", post(me::logout))
+        .route("/enter", get(me::enter))
         .route("/api/{*rest}", any(api_not_found))
         .fallback(assets::serve)
         .layer(middleware::from_fn_with_state(state.clone(), require_sign_in));
@@ -63,10 +69,12 @@ pub fn router(state: AppState) -> Router {
     app.layer(CompressionLayer::new()).with_state(state)
 }
 
-/// With the gate on, everything but the host's health check needs the username and password.
+/// With the gate on, everything but the host's health check and the personal windows (their own session is
+/// their key, `me.rs`) needs the username and password.
 async fn require_sign_in(State(state): State<AppState>, request: Request, next: Next) -> Response {
     if let Some(gate) = &state.gate {
-        let open = request.uri().path() == "/api/health";
+        let path = request.uri().path();
+        let open = path == "/api/health" || me::is_personal(path);
         let authorization = request.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
         if !open && !gate.allows(authorization) {
             return (

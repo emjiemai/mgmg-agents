@@ -50,6 +50,7 @@ EMPLOYEE: list[tuple[str, str]] = [
     ("natija", "Мақсад натижасини киритиш"),
     ("ruxsat", "Ёзма рухсат сўраш"),
     ("ism", "Исмни ўзгартиришни сўраш"),
+    ("sahifa", "Менинг саҳифам: бугун муҳим ишлар, балим, топшириқларим"),
     ("bekor", "Бошланган ишни бекор қилиш"),
 ]
 # The Director's menu is PULSE only (2026-11-19, the owner: "only /pulse should be kept"; earlier that day seven). The

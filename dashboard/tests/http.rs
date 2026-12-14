@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode, header};
-use axum::routing::get;
+use axum::routing::{get, post};
 use base64::Engine as _;
 use emjiem_hub::assets::Pages;
 use emjiem_hub::checks::{Checker, Env};
@@ -46,6 +46,32 @@ async fn upstream() -> Upstream {
         )
         .route("/old/hub/feed", get(|| async { axum::Json(json!({"version": 99})) }))
         .route("/part/hub/feed", get(|| async { axum::Json(json!({"version": 1, "problems": ["errors"]})) }))
+        .route(
+            "/mgmg/hub/session",
+            post(|headers: HeaderMap, axum::Json(body): axum::Json<Value>| async move {
+                if headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some("Bearer k1") {
+                    return (StatusCode::UNAUTHORIZED, axum::Json(json!({"detail": "unauthorized"})));
+                }
+                match body["token"].as_str() {
+                    Some("good") => (StatusCode::OK, axum::Json(json!({"session": "sess1", "hours": 12, "lang": "ru"}))),
+                    Some("gone") => (StatusCode::FORBIDDEN, axum::Json(json!({"detail": "not active"}))),
+                    _ => (StatusCode::UNAUTHORIZED, axum::Json(json!({"detail": "expired"}))),
+                }
+            }),
+        )
+        .route(
+            "/mgmg/hub/me",
+            get(|headers: HeaderMap, axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+                if headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) != Some("Bearer k1") {
+                    return (StatusCode::UNAUTHORIZED, axum::Json(json!({"detail": "unauthorized"})));
+                }
+                match headers.get("x-hub-session").and_then(|v| v.to_str().ok()) {
+                    Some("sess1") => (StatusCode::OK, axum::Json(json!({"version": 1, "windows": ["self"], "days": q.get("days"), "lang": q.get("lang")}))),
+                    Some("gone") => (StatusCode::FORBIDDEN, axum::Json(json!({"detail": "not active"}))),
+                    _ => (StatusCode::UNAUTHORIZED, axum::Json(json!({"detail": "expired"}))),
+                }
+            }),
+        )
         .route("/mgmg/health", get(|| async { axum::Json(json!({"status": "ok", "database": true})) }))
         .route(
             "/omai/health",
@@ -336,4 +362,94 @@ async fn feed_sits_behind_the_gate() {
     let app = app(env(&[("HUB_USERNAME", "u"), ("HUB_PASSWORD", "p")]));
     let (status, _, _) = call(&app, get_req("/api/feed")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+fn with_cookie(path: &str, cookie: &str) -> Request<Body> {
+    Request::get(path).header(header::COOKIE, cookie).body(Body::empty()).unwrap()
+}
+
+#[tokio::test]
+async fn a_bot_link_opens_the_persons_own_window_once() {
+    let up = upstream().await;
+    let mgmg = format!("{}/mgmg", up.base);
+    let app =
+        app(env(&[("MGMG_API_URL", &mgmg), ("HUB_FEED_SECRET", "k1"), ("HUB_USERNAME", "it"), ("HUB_PASSWORD", "pw")]));
+
+    // the link: a session cookie (HttpOnly, Secure) and the page in the person's own language — no IT password
+    let (status, headers, _) = call(&app, get_req("/enter?t=good")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/ru/me");
+    assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let cookie = headers[header::SET_COOKIE].to_str().unwrap();
+    assert!(
+        cookie.starts_with("hub_me=sess1;") && cookie.contains("HttpOnly") && cookie.contains("Secure"),
+        "{cookie}"
+    );
+
+    // a used, forged or missing link: the page says so, no cookie
+    for (path, note) in [
+        ("/enter?t=used", "expired"),
+        ("/enter", "expired"),
+        ("/enter?t=a%20b", "expired"),
+        ("/enter?t=gone", "inactive"),
+    ] {
+        let (status, headers, _) = call(&app, get_req(path)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{path}");
+        assert_eq!(headers[header::LOCATION], format!("/uz/me?e={note}").as_str(), "{path}");
+        assert!(headers.get(header::SET_COOKIE).is_none(), "{path}");
+    }
+
+    // the window: read with the session; days and language checked before they are sent on
+    let (status, headers, body) = call(&app, with_cookie("/api/me?days=7&lang=en", "hub_me=sess1")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let window: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((window["days"].as_str(), window["lang"].as_str()), (Some("7"), Some("en")));
+    let (_, _, body) = call(&app, with_cookie("/api/me?days=999&lang=fr", "hub_me=sess1")).await;
+    let window: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((window["days"].as_str(), window.get("lang").and_then(Value::as_str)), (Some("30"), None));
+
+    // no session, an expired one, a removed person
+    let (status, _, body) = call(&app, get_req("/api/me")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["error"], "no-session");
+    let (status, headers, _) = call(&app, with_cookie("/api/me", "hub_me=old")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(headers[header::SET_COOKIE].to_str().unwrap().contains("Max-Age=0"), "an expired session is forgotten");
+    let (status, _, _) = call(&app, with_cookie("/api/me", "hub_me=gone")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _, _) = call(&app, with_cookie("/api/me", "hub_me=bad;value")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // the window opens nothing else: the IT pages and the feed still need the password
+    for path in ["/api/feed", "/api/status", "/uz/platforms", "/uz"] {
+        let (status, _, _) = call(&app, with_cookie(path, "hub_me=sess1")).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+
+    // sign out on this device
+    let (status, headers, _) = call(&app, Request::post("/api/me/logout").body(Body::empty()).unwrap()).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(headers[header::SET_COOKIE].to_str().unwrap().contains("Max-Age=0"));
+}
+
+#[tokio::test]
+async fn a_wrong_hub_key_is_unavailable_not_expired() {
+    let up = upstream().await;
+    let mgmg = format!("{}/mgmg", up.base);
+    let app = app(env(&[("MGMG_API_URL", &mgmg), ("HUB_FEED_SECRET", "wrong")]));
+    let (status, headers, _) = call(&app, get_req("/enter?t=good")).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[header::LOCATION], "/uz/me?e=unavailable");
+    let (status, headers, _) = call(&app, with_cookie("/api/me", "hub_me=sess1")).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(headers.get(header::SET_COOKIE).is_none(), "the person's session is kept: the Hub's key is at fault");
+    let unset = app_without_feed();
+    let (_, headers, _) = call(&unset, get_req("/enter?t=good")).await;
+    assert_eq!(headers[header::LOCATION], "/uz/me?e=unavailable");
+}
+
+fn app_without_feed() -> Router {
+    app(env(&[]))
 }

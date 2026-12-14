@@ -132,7 +132,13 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   AI … state), 30-day activity and run history (`job_runs` steps; weekly agents `SENDS_ON` in `web/src/lib/feed.ts`),
   errors 7 days, today's evidence, README §10, people counts. **Counts, times and technical names only** — a new
   query goes in `hub_feed.SQL` (selfcheck scans it for text / name / amount columns); new agent → `AGENT_NAMES`. mgmg-api ignores `dashboard/**` (buildFilter). CI
-  `.github/workflows/dashboard.yml`. The company Render account is NOT reachable through the Render connector here
+  `.github/workflows/dashboard.yml`.
+  **Personal windows (14.12, spec 40):** `/sahifa` in OPS Manager Bot → one-time 15-min link → the Hub's `/enter` →
+  mgmg-api `POST /hub/session` (12 h, `hub_links_used`) → `/uz/me`; `GET /hub/me` builds the windows by role on every
+  read (`integrations/hub/windows.py`): everyone «Бугун муҳим» + own day; the Director + Company (PULSE board) + System;
+  the Garmin manager + his team. **Rules write every number; the AI only orders and advises** (`insights.py`: facts
+  without names/amounts, each advice line checked — no own numbers, Cyrillic, polite). IT's Today page: the same kind
+  of notes, technical only (`insights` in `/hub/feed`). The window's pages import nothing of the IT Hub (no catalog). The company Render account is NOT reachable through the Render connector here
   (that one sees only the owner's personal workspace) — check deploys through the public URL.
 - **Local DB copy on the IT computer** (2026-10-30, `scripts/db-mirror/`): `mgmg_mirror`, systemd user timer every
   30 min (catches up after sleep), changes only — pg_stat change counters → checksums over 64 PK slices → COPY;

@@ -29,6 +29,7 @@ log = setup_logging("screens")
 # key → (what it is, the command that also opens it). The analyst's tool enum and its prompt come from here.
 SCREENS: dict[str, tuple[str, str]] = {
     "pulse": ("PULSE — компания ва ходимларнинг жонли графиги (ҳавола)", "/pulse"),
+    "window": ("EMJIEM Hub'даги шахсий саҳифа: бугун муҳим нарсалар, AI маслаҳатлари, компания ва тизим (ҳавола)", "/sahifa"),
     "kpi": ("ходимлар KPI жадвали", "/kpi"),
     "report_calendar": ("ҳисоботлар календари — ким юборди, ким юбормади (расм)", "/hisobotlar"),
     "goals": ("ойлик мақсадлар ва натижалар рўйхати", "/maqsadlar"),
@@ -47,6 +48,7 @@ SCREENS: dict[str, tuple[str, str]] = {
 # The Garmin manager's (2026-11-19, his menu trimmed the same way): his team's, as each of his commands is.
 GARMIN_SCREENS: dict[str, tuple[str, str]] = {
     "pulse": ("PULSE — жамоанинг жонли графиги (ҳавола)", "/pulse"),
+    "window": ("EMJIEM Hub'даги шахсий саҳифа: бугун муҳим нарсалар, AI маслаҳатлари, жамоа (ҳавола)", "/sahifa"),
     "kpi": ("Garmin сотув жамоаси KPI жадвали", "/kpi"),
     "report_calendar": ("жамоа ҳисоботлари календари — ким юборди, ким юбормади (расм)", "/hisobotlar"),
     "goals": ("жамоа мақсадлари ва натижалари — натижани киритиш тугмалари билан", "/maqsadlar"),
@@ -102,6 +104,8 @@ async def open_screen(asker_id: int, key: str, person_name: str, run_id: uuid.UU
     team = report_calendar.TEAM_OF.get(me.get("role") or "")  # None = the Director: everyone
     if key == "pulse":
         return await ops_manager._send_pulse_link(asker_id, run_id)
+    if key == "window":
+        return await ops_manager._send_hub_link(me, run_id)
     if key == "kpi":
         return await kpi_flow._show_kpi(me, run_id)
     if key == "report_calendar":

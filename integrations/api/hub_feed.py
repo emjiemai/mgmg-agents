@@ -564,4 +564,11 @@ async def feed(request: Request) -> Response:
     if not authorized(request.headers.get("authorization")):
         log.warning("Hub feed: a request without the right key was refused")
         return JSONResponse({"detail": "unauthorized"}, status_code=401, headers={"Cache-Control": "no-store"})
-    return JSONResponse(await cached(), headers={"Cache-Control": "no-store"})
+    body = await cached()
+    try:
+        from integrations.hub import insights
+
+        body = {**body, "insights": await insights.for_it(body)}
+    except Exception as exc:  # noqa: BLE001 — the feed still answers without IT's notes
+        log.error("Hub feed: insights failed ({})", type(exc).__name__)
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})

@@ -3,6 +3,27 @@ import type { Cell, Freshness } from "./feed";
 
 /** Words for the live data (mgmg-api /hub/feed). Uzbek in Cyrillic, polite; English and Russian in full. */
 export const LS = {
+  advice: {
+    title: { uz: "AI маслаҳати: нимани тузатиш керак", en: "AI advice: what to fix", ru: "Советы AI: что исправить" },
+    more: { uz: "Яна {n} та — пастдаги бўлимларда.", en: "{n} more in the sections below.", ru: "Ещё {n} — в разделах ниже." },
+    footerAi: {
+      uz: "Сарлавҳалар тизим ҳисобидан (сонлар ва техник номлар). Маслаҳатни AI ёзади: у рақам ёзмайди, ҳар бир қатори серверда текширилади.",
+      en: "Headlines come from the system's own counts and technical names. The AI writes only the advice: no numbers of its own, each line checked on the server.",
+      ru: "Заголовки — из счётчиков системы и технических имён. AI пишет только советы: без своих цифр, каждая строка проверяется на сервере.",
+    },
+    footerRules: {
+      uz: "AI маслаҳати ҳали тайёр эмас — муҳимлари тизим қоидалари бўйича. Кейинги янгиланишда қўшилади.",
+      en: "The AI's advice isn't ready yet — what matters is shown by the system's rules. It joins on a later refresh.",
+      ru: "Советы AI ещё не готовы — важное показано по правилам системы. Появятся при следующем обновлении.",
+    },
+    levels: {
+      high: { uz: "Шошилинч", en: "Urgent", ru: "Срочно" },
+      medium: { uz: "Эътибор беринг", en: "Worth a look", ru: "Обратите внимание" },
+      good: { uz: "Яхши", en: "Good", ru: "Хорошо" },
+      low: { uz: "Маълумот", en: "Note", ru: "К сведению" },
+    },
+    adviceLabel: { uz: "Маслаҳат", en: "Advice", ru: "Совет" },
+  },
   feed: {
     offTitle: { uz: "Жонли маълумот уланмаган", en: "Live data is not connected", ru: "Живые данные не подключены" },
     off: {

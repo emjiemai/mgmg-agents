@@ -492,3 +492,56 @@ export function PlatformLive({ feed, source, agent }: { feed: Feed; source?: str
     </section>
   );
 }
+
+/* ------------------------------------------------------------------ AI advice (2026-12-14) */
+
+const ADVICE_DOT = { high: "var(--red)", medium: "var(--orange)", good: "var(--green)", low: "var(--gray)" } as const;
+const ADVICE_TEXT = { high: "text-red-text", medium: "text-orange-text", good: "text-green-text", low: "text-label-2" } as const;
+
+/** What needs IT's attention now: each headline from the feed's own counts, the AI's advice under it. */
+export function AdviceCard({ feed }: { feed: Feed }) {
+  const { t } = useHub();
+  const insights = feed.insights;
+  if (!insights || insights.notes.length === 0) return null;
+  const more = Math.max(0, insights.total - insights.notes.length);
+  return (
+    <section aria-labelledby="advice-title">
+      <div className="flex items-end justify-between gap-3 px-4 pb-1.5">
+        <h2 id="advice-title" className="text-footnote font-medium uppercase tracking-[0.04em] text-label-2">
+          {t(LS.advice.title)}
+        </h2>
+        <span
+          className={cx(
+            "rounded-full px-2 py-0.5 text-caption font-semibold",
+            insights.source === "ai" ? "bg-[color-mix(in_srgb,var(--blue)_14%,transparent)] text-tint" : "bg-fill-3 text-label-2",
+          )}
+        >
+          {insights.source === "ai" ? "AI" : "—"}
+        </span>
+      </div>
+      <ol className="overflow-hidden rounded-group bg-surface shadow-1">
+        {insights.notes.map((note, i) => (
+          <li key={note.fact} className={cx("flex gap-3 px-4 py-3", i > 0 && "hairline-t")}>
+            <span aria-hidden className="mt-[7px] inline-block size-2 shrink-0 rounded-full" style={{ background: ADVICE_DOT[note.level] }} />
+            <div className="min-w-0 flex-1">
+              <p className={cx("text-caption font-semibold uppercase tracking-[0.04em]", ADVICE_TEXT[note.level])}>
+                {t(LS.advice.levels[note.level])}
+              </p>
+              <p className="mt-0.5 text-body text-label [overflow-wrap:anywhere]">{t(note.text)}</p>
+              {note.advice && (
+                <p className="mt-1.5 text-subhead text-label-2 [overflow-wrap:anywhere]">
+                  <span className="mr-1.5 font-semibold text-tint">{t(LS.advice.adviceLabel)}:</span>
+                  {t(note.advice)}
+                </p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p className="px-4 pt-1.5 text-footnote text-label-2">
+        {more > 0 && <span className="block">{fill(t(LS.advice.more), { n: more })}</span>}
+        {t(insights.source === "ai" ? LS.advice.footerAi : LS.advice.footerRules)}
+      </p>
+    </section>
+  );
+}
