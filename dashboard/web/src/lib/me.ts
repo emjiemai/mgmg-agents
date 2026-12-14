@@ -72,6 +72,8 @@ export interface Board {
   people: BoardPerson[];
   sectors: Sector[];
   sources: { verifix: boolean; sap: boolean; billz: boolean };
+  /** Figures whose data stopped coming (the SAP push): they end at `since`, so no change is shown for them. */
+  stale?: Record<string, { source: string; since: string | null }>;
 }
 
 export interface OwnTask {
@@ -380,6 +382,12 @@ export const M = {
   company: { uz: "Компания", en: "Company", ru: "Компания" },
   team: { uz: "Жамоам", en: "My team", ru: "Моя команда" },
   index: { uz: "Индекс", en: "Index", ru: "Индекс" },
+  staleUntil: { uz: "{date} гача", en: "until {date}", ru: "до {date}" },
+  staleWhy: {
+    uz: "{source} маълумоти {date} дан бери келмаган — рақам шу кунгача, ўзгариш кўрсатилмайди.",
+    en: "{source} data hasn't come since {date} — the figure runs to that day, so no change is shown.",
+    ru: "Данные {source} не приходят с {date} — цифра до этого дня, изменение не показано.",
+  },
   periodAverage: { uz: "{n} кунлик ўртача", en: "{n}-day average", ru: "среднее за {n} дн." },
   indexHow: {
     uz: "Ҳар куни ҳар ходимга балл: давомат 40 + ҳисобот 30 + топшириқлар 30; индекс — уларнинг ўртачаси.",

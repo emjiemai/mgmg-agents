@@ -50,6 +50,11 @@ Cyrillic / English / Russian (`TEMPLATES`):
 - **company / team** — tasks, reports, attendance below 60 % or ±10 points; SAP / Billz sales ±15 % against the
   previous period (the so'm amount put in on the server); open complaints; the index down 5+; the lowest scores
   (< 50, up to three people) and the best (85+); no attendance data; no sales data;
+  **a figure whose data stopped coming is never called a drop** — when the SAP push hasn't delivered for 24 hours
+  (`windows.stale_tickers`, the feed's `sap` source; since 27.11), the sales figure gets no «down / up» note, the board
+  marks it `stale` and its tile says «27.11 гача» with a plain line why; the team's note says the figure ends there
+  (the Director gets the SAP source note instead — one note per cause). Billz and Verifix are read live, so a
+  failed read already shows as missing;
 - **sources** — stopped / late / never delivered (the Director sees SAP, Billz, Verifix and 1C only);
 - **IT** — sources; the same error 5+ times in 7 days (50+ = urgent); the 08:00 job not finished by 09:30 (days off
   excepted); the system's actions in 7 days below 70 % of the 7 days before.

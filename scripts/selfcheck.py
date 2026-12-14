@@ -16639,6 +16639,28 @@ def test_hub_windows_1214() -> None:
                    {f.kind for f in it_facts} >= {"source_stopped", "errors_group", "job_missing", "activity_drop"}
                    and all(not f.names and not f.amounts for f in it_facts))
 
+        # ---- a figure whose data stopped coming is never called a drop (the SAP push stopped on 27.11)
+        sap_old = {"id": "sap", "configured": True, "staleAfterMinutes": 180, "lastOkAt": "2026-11-27T16:44:00+05:00"}
+        check("an old SAP push marks the sales figure stale", windows.stale_tickers({"sources": [sap_old]}, now),
+              {"sales": {"source": "sap", "since": "2026-11-27T16:44:00+05:00"}})
+        check("a push 2 hours ago doesn't; SAP not set up doesn't",
+              (windows.stale_tickers({"sources": [{**sap_old, "lastOkAt": (now - timedelta(hours=2)).isoformat()}]}, now),
+               windows.stale_tickers({"sources": [{**sap_old, "configured": False}]}, now)), ({}, {}))
+        stale_board = {**asyncio.run(fake_overview(30, None)),
+                       "stale": {"sales": {"source": "sap", "since": "2026-11-27T16:44:00+05:00"}}}
+        team_kinds = {f.kind: f for f in insights.facts_board(stale_board, "team")}
+        check_true("a stale sales figure: no «sales down» — a note that it ends on 27.11 instead",
+                   "money_down" not in team_kinds and team_kinds["figure_stale"].values["since"] == "27.11"
+                   and "27.11" in insights.fixed(team_kinds["figure_stale"], "uz")
+                   and tone.is_polite(insights.fixed(team_kinds["figure_stale"], "uz")))
+        boss_facts = insights.facts_for(emp("operatsion_direktor"),
+                                        {"company": stale_board,
+                                         "systems": {"sources": [{"id": "sap", "state": "stopped",
+                                                                  "lastOkAt": "2026-11-27T16:44:00+05:00"}]}}, now)
+        check_true("the Director: the SAP note only (one note per cause), no sales alarm",
+                   any(f.kind == "source_stopped" and f.id.endswith(":sap") for f in boss_facts)
+                   and not any(f.kind in ("figure_stale", "money_down") for f in boss_facts))
+
         # ---- the AI's advice is checked
         money_fact = next(f for f in facts if f.kind == "money_down")
         people_fact = next(f for f in facts if f.kind == "people_low")

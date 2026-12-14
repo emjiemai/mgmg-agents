@@ -427,7 +427,13 @@ function BoardView({ id, title, board, lang, t, aside }: { id: string; title: st
             <p className="mt-1 tnum text-title-3 text-label [overflow-wrap:anywhere]">{formatTicker(ticker, lang)}</p>
             <div className="mt-1 flex items-center justify-between gap-2">
               <span className="min-w-0">
-                <DeltaText delta={ticker.delta} unit={ticker.unit} invert={ticker.invert} lang={lang} />
+                {board.stale?.[ticker.key] ? (
+                  <span className="tnum text-footnote font-semibold text-orange-text">
+                    {fill(t(M.staleUntil), { date: dayMonth(board.stale[ticker.key]!.since) })}
+                  </span>
+                ) : (
+                  <DeltaText delta={ticker.delta} unit={ticker.unit} invert={ticker.invert} lang={lang} />
+                )}
                 {ticker.key === "complaints" && (ticker.open ?? 0) > 0 && (
                   <span className="ml-1.5 text-footnote text-orange-text">{fill(t(M.openComplaints), { n: ticker.open ?? 0 })}</span>
                 )}
@@ -438,6 +444,11 @@ function BoardView({ id, title, board, lang, t, aside }: { id: string; title: st
         ))}
       </ul>
       {missing.length > 0 && <p className="mt-2 px-1 text-footnote text-label-2">{fill(t(M.sourcesMissing), { list: missing.join(", ") })}</p>}
+      {Object.values(board.stale ?? {}).map((info) => (
+        <p key={info.source} className="mt-2 px-1 text-footnote text-orange-text">
+          {fill(t(M.staleWhy), { source: SOURCE_NAMES[info.source] ?? info.source, date: dayMonth(info.since) })}
+        </p>
+      ))}
 
       {board.people.length > 0 && (
         <div className="mt-5">

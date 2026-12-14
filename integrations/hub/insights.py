@@ -168,6 +168,10 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "ru": "Продажи не показаны: данные SAP не прочитаны.",
         "en": "Sales aren't shown: SAP data couldn't be read."},
     # ---- systems (the Director and IT)
+    "figure_stale": {
+        "uz": "{ticker} рақами {since} гача: {source} маълумоти шундан бери келмаган — уни олдинги давр билан солиштирманг.",
+        "ru": "{ticker}: цифра только до {since} — данные {source} с тех пор не приходят, сравнивать с прошлым периодом нельзя.",
+        "en": "{ticker}: the figure runs only to {since} — {source} data hasn't come since, so don't compare it with the last period."},
     "source_stopped": {
         "uz": "{source}: маълумот {since} дан бери келмаяпти ({days} кун).",
         "ru": "{source}: данные не приходят с {since} ({days} дн.).",
@@ -206,6 +210,8 @@ HINTS: dict[str, str] = {
     "source_stopped:verifix": "The Verifix licence ended (HTTP 401 'Нет лицензии'); renewing it is the owner's / Verifix's step.",
     "source_never:garmin_leads": "The Garmin AI bot must send the same GARMIN_LEADS_SECRET as mgmg-api; check its webhook setting.",
     "errors_group": "Group by cause: 401/licence = account, 403 = access/sharing, 404 = gone address or model, 429 = quota.",
+    "figure_stale": ("The sales figure comes from SAP by a push from the gateway computer; while the push is stopped "
+                     "the total ends at its last day. IT restores the push; until then compare nothing."),
     "job_missing": "The morning job runs inside mgmg-api's scheduler (08:00); check mgmg-api's log and job_runs.",
 }
 
@@ -271,8 +277,16 @@ def facts_board(board: dict[str, Any] | None, window: str) -> list[Fact]:
         return []
     out: list[Fact] = []
     days = int(board.get("days") or 30)
+    stale = board.get("stale") or {}
+    for key, info in stale.items():  # the data stopped coming: the figure ends there — never call it a drop
+        if info.get("since"):
+            out.append(Fact(f"{window}.{key}_stale", "figure_stale", "medium", window,
+                            {"ticker": key, "source": SOURCES.get(info.get("source") or "", info.get("source") or ""),
+                             "since": _dm(info["since"])}, ref=f"{window}.tickers"))
     for t in board.get("tickers") or []:
         key, value, delta = t.get("key"), t.get("value"), t.get("delta")
+        if key in stale:
+            continue
         if key in ("tasks", "reports", "attendance") and value is not None:
             shown = int(round(value))
             if shown < 60:
@@ -371,7 +385,12 @@ def facts_for(employee: dict[str, Any], window: dict[str, Any], now: datetime) -
     facts = [*facts_board(window.get("company"), "company"), *facts_board(window.get("team"), "team")]
     systems = window.get("systems")
     if systems:  # the Director: only what changes his figures — the sources behind sales, shop and attendance
-        facts += facts_sources(systems.get("sources") or [], now, "systems", only=("sap", "billz", "verifix", "1c"))
+        sources = facts_sources(systems.get("sources") or [], now, "systems", only=("sap", "billz", "verifix", "1c"))
+        facts += sources
+        told = {f.id.rsplit(":", 1)[-1] for f in sources}  # one note per cause: the source's own says it already
+        facts = [f for f in facts if not (f.kind == "figure_stale" and
+                                          (window.get("company") or {}).get("stale", {}).get(f.values.get("ticker"), {})
+                                          .get("source") in told)]
     facts += facts_self(window.get("self"), now)
     if not any(f.level in ("high", "medium") for f in facts):
         facts.append(Fact("all_clear", "all_clear", "good", "self"))

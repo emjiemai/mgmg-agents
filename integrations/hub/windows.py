@@ -12,7 +12,7 @@ A window the role doesn't have is never built: it is absent from the answer, not
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from integrations.common.db import fetch_all
@@ -180,6 +180,30 @@ def systems_view(feed: dict[str, Any], now: datetime) -> dict[str, Any]:
     }
 
 
+# Board figures read from pushed data: when the push stops, the totals fall and look like a drop. Billz and Verifix are
+# read live — a failed read already shows as missing (PULSE's ``sources``).
+TICKER_SOURCES = {"sales": "sap"}
+STALE_AFTER = timedelta(hours=24)
+
+
+def stale_tickers(feed: dict[str, Any] | None, now: datetime) -> dict[str, dict[str, Any]]:
+    """{"sales": {"source": "sap", "since": last good delivery}} for a figure whose data hasn't come for a day."""
+    sources = {s.get("id"): s for s in (feed or {}).get("sources") or []}
+    out: dict[str, dict[str, Any]] = {}
+    for ticker, source_id in TICKER_SOURCES.items():
+        source = sources.get(source_id)
+        if not source or source.get("configured") is False:
+            continue
+        last = source.get("lastOkAt")
+        try:
+            at = datetime.fromisoformat(last) if last else None
+        except ValueError:
+            at = None
+        if at is None or now - at > STALE_AFTER:
+            out[ticker] = {"source": source_id, "since": last}
+    return out
+
+
 async def build(employee: dict[str, Any], days: int = 30, asked_lang: str | None = None,
                 now: datetime | None = None) -> dict[str, Any]:
     """The whole answer for one person. A window that fails is left out and named in ``problems``."""
@@ -220,6 +244,15 @@ async def build(employee: dict[str, Any], days: int = 30, asked_lang: str | None
             return systems_view(await hub_feed.cached(), now)
         jobs.append(part("systems", systems()))
     await asyncio.gather(*jobs)
+    if out.get("company") or out.get("team"):
+        try:
+            stale = stale_tickers(await hub_feed.cached(), now)
+        except Exception as exc:  # noqa: BLE001 — without the feed the figures show as PULSE has them
+            log.warning("Hub window: source freshness not read ({})", type(exc).__name__)
+            stale = {}
+        for key in ("company", "team"):
+            if out.get(key):
+                out[key] = {**out[key], "stale": stale}  # a copy: PULSE's board is a shared cached object
     try:
         out["insights"] = await insights.for_window(employee, out, lang, now)
     except Exception as exc:  # noqa: BLE001 — the window still shows without the AI's notes
