@@ -16657,6 +16657,15 @@ def test_hub_windows_1214() -> None:
                                         {"company": stale_board,
                                          "systems": {"sources": [{"id": "sap", "state": "stopped",
                                                                   "lastOkAt": "2026-11-27T16:44:00+05:00"}]}}, now)
+        quiet_board = {**stale_board, "sources": {"verifix": False, "sap": True, "billz": True}}
+        both = insights.facts_for(emp("operatsion_direktor"),
+                                  {"company": quiet_board,
+                                   "systems": {"sources": [{"id": "verifix", "state": "stopped",
+                                                            "lastOkAt": "2026-11-07T08:01:00+05:00"}]}}, now)
+        check_true("Verifix stopped: the Director gets its source note, not «no attendance data» as well",
+                   any(f.kind == "source_stopped" for f in both) and not any(f.kind == "no_attendance" for f in both))
+        check_true("the Garmin manager (no system window) still gets «no attendance data»",
+                   any(f.kind == "no_attendance" for f in insights.facts_board(quiet_board, "team")))
         check_true("the Director: the SAP note only (one note per cause), no sales alarm",
                    any(f.kind == "source_stopped" and f.id.endswith(":sap") for f in boss_facts)
                    and not any(f.kind in ("figure_stale", "money_down") for f in boss_facts))

@@ -53,7 +53,8 @@ Cyrillic / English / Russian (`TEMPLATES`):
   **a figure whose data stopped coming is never called a drop** — when the SAP push hasn't delivered for 24 hours
   (`windows.stale_tickers`, the feed's `sap` source; since 27.11), the sales figure gets no «down / up» note, the board
   marks it `stale` and its tile says «27.11 гача» with a plain line why; the team's note says the figure ends there
-  (the Director gets the SAP source note instead — one note per cause). Billz and Verifix are read live, so a
+  (the Director gets the SAP source note instead — one note per cause; likewise his Verifix note replaces «no
+  attendance data»). Billz and Verifix are read live, so a
   failed read already shows as missing;
 - **sources** — stopped / late / never delivered (the Director sees SAP, Billz, Verifix and 1C only);
 - **IT** — sources; the same error 5+ times in 7 days (50+ = urgent); the 08:00 job not finished by 09:30 (days off

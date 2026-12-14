@@ -388,9 +388,14 @@ def facts_for(employee: dict[str, Any], window: dict[str, Any], now: datetime) -
         sources = facts_sources(systems.get("sources") or [], now, "systems", only=("sap", "billz", "verifix", "1c"))
         facts += sources
         told = {f.id.rsplit(":", 1)[-1] for f in sources}  # one note per cause: the source's own says it already
-        facts = [f for f in facts if not (f.kind == "figure_stale" and
-                                          (window.get("company") or {}).get("stale", {}).get(f.values.get("ticker"), {})
-                                          .get("source") in told)]
+        stale = (window.get("company") or {}).get("stale") or {}
+
+        def cause(fact: Fact) -> str | None:
+            if fact.kind == "figure_stale":
+                return (stale.get(fact.values.get("ticker")) or {}).get("source")
+            return {"no_attendance": "verifix", "no_sales": "sap"}.get(fact.kind)
+
+        facts = [f for f in facts if cause(f) not in told]
     facts += facts_self(window.get("self"), now)
     if not any(f.level in ("high", "medium") for f in facts):
         facts.append(Fact("all_clear", "all_clear", "good", "self"))
