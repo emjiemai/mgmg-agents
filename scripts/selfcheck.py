@@ -17349,6 +17349,160 @@ def test_sap_catch_up_1215() -> None:
     check_true("the push README tells how to catch up", "-CatchUpDays 45" in readme)
 
 
+def test_sap_no_admin_1215() -> None:
+    """15.12.2026: the gateway PC's administrator password was changed, and nothing answered on localhost:3000 on MGM2
+    (the owner: «can we try to run zip file from MGM2»). One zip (scripts/sap-gateway-push/no-admin/make_bundle.py)
+    runs the SAP gateway and the push as a normal Windows user: the gateway with its packages already installed (the
+    HANA driver for Windows x64 only, which loads Windows' own DLLs only), node.exe fetched from nodejs.org and checked
+    by SHA-256, the secrets made on that computer and readable by that user only, a task for that user every 30
+    minutes that starts the gateway when it doesn't answer."""
+    print("SAP gateway without administrator rights (15.12.2026)")
+    import importlib.util
+    import re
+    import struct
+    import tempfile
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    folder = root / "scripts" / "sap-gateway-push" / "no-admin"
+    check("the bundle's own files are there", sorted(p.name for p in folder.iterdir() if p.is_file()),
+          ["START-HERE.txt", "lib.ps1", "make_bundle.py", "run.ps1", "schedule.ps1", "setup.ps1"])
+    ps = {name: (folder / name).read_text(encoding="utf-8") for name in ("lib.ps1", "setup.ps1", "run.ps1", "schedule.ps1")}
+    check_true("PowerShell: plain ASCII, braces and brackets match, no \"$name:\" in a string (a parse error in 5.1)",
+               all(t.isascii() and t.count("{") == t.count("}") and t.count("(") == t.count(")")
+                   and t.count("[") == t.count("]")
+                   and not re.search(r'"[^"\n]*\$[A-Za-z]+:[^"\n]*"', t.replace("$env:", "")) for t in ps.values()))
+    check_true("every script loads the shared part from its own folder",
+               all('. (Join-Path $PSScriptRoot "lib.ps1")' in ps[n] for n in ("setup.ps1", "run.ps1", "schedule.ps1")))
+
+    lib, setup, run, schedule = ps["lib.ps1"], ps["setup.ps1"], ps["run.ps1"], ps["schedule.ps1"]
+    push = (root / "scripts" / "sap-gateway-push" / "push-ar-aging.ps1").read_text(encoding="utf-8")
+    param = "param([switch]$Check, [ValidateRange(0, 92)][int]$CatchUpDays = 0)"
+    check_true("run.ps1 takes what the push takes and hands it on, with the push's own exit code",
+               param in run and param in push
+               and "$global:LASTEXITCODE = 0" in run
+               and '& (Join-Path $PushDir "push-ar-aging.ps1") -Check:$Check -CatchUpDays $CatchUpDays' in run
+               and run.rstrip().endswith("exit $LASTEXITCODE"))
+    check_true("run.ps1: starts the gateway when nothing answers or it lost HANA; another key on the port stops it",
+               "$code -eq 401" in run and "$code -ne 200" in run and "Start-Gateway" in run)
+    check_true("schedule.ps1: this user's own task, hidden, every 30 minutes, never two at once -- no administrator",
+               "-LogonType Interactive" in schedule and "-RunLevel Limited" in schedule
+               and not re.search(r"SYSTEM\b|ServiceAccount|-RunLevel Highest", schedule.split("\n. (Join-Path", 1)[1])
+               and "-WindowStyle Hidden -File" in schedule and '"run.ps1"' in schedule
+               and "-Minutes 30" in schedule and "IgnoreNew" in schedule and "-StartWhenAvailable" in schedule)
+    installer = (root / "scripts" / "sap-gateway-push" / "install-task.ps1").read_text(encoding="utf-8")
+    check_true("the same task name as the administrator's installer (check-push.ps1 finds either)",
+               '$TaskName = "MGMG SAP push"' in lib and '$TaskName = "MGMG SAP push"' in installer)
+    check_true("the gateway is asked and kept on 127.0.0.1 only",
+               "http://127.0.0.1:$(Get-GatewayPort)/health" in lib
+               and 'Set-DotEnvValue "HOST" "127.0.0.1"' in setup and '"HOST=127.0.0.1"' in setup)
+    stop = lib[lib.index("function Stop-Gateway"):lib.index("function Start-Gateway")]
+    check_true("only the gateway this folder started is ever stopped (its command line names the folder)",
+               stop.index("IndexOf($GatewayDir") < stop.index("taskkill.exe"))
+    start = lib[lib.index("function Start-Gateway"):]
+    check_true("the gateway starts hidden and is waited for on /health, at most a minute",
+               "-WindowStyle Hidden -PassThru" in start and "$i -lt 30" in start and "Start-Sleep -Seconds 2" in start
+               and "(Invoke-GatewayHealth) -eq 200" in start and "$process.HasExited" in start)
+    check_true("the secret files are readable by this user only (by SID, inheritance off)",
+               "/inheritance:r /grant:r" in lib and "WindowsIdentity]::GetCurrent().User.Value" in lib
+               and "Protect-File $EnvFile" in setup and "Protect-File $SettingsFile" in setup)
+    shown = [line for line in setup.splitlines() + lib.splitlines()
+             if re.match(r"\s*(Say|Good|Bad|Write-Host)\b", line)]
+    check_true("no secret is ever printed (the token, the push secret, the HANA password)",
+               not [line for line in shown if re.search(r"\$token\b|\$secret\b|API_TOKEN'|PASSWORD'|PASSWORD\"]", line)]
+               and "HANA_PASSWORD']" not in setup and 'HANA_PASSWORD"]' not in setup)
+    node = setup[setup.index("function Get-PortableNode"):setup.index("function Write-PushSettings")]
+    check_true("node.exe: Node.js 24 from nodejs.org, its SHA-256 checked before anything is unpacked",
+               'https://nodejs.org/dist/latest-v24.x' in node and "SHASUMS256.txt" in node
+               and node.index("Get-FileHash") < node.index("ZipFile]::OpenRead"))
+    check_true("an older push's settings are reused, never a PASTE_ placeholder",
+               "Find-PushValue" in setup and 'StartsWith("PASTE_")' in setup)
+
+    spec = importlib.util.spec_from_file_location("make_bundle_chk", folder / "make_bundle.py")
+    mb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mb)
+    names = [arc for _, arc in mb.plan()]
+    check_true("the bundle: the scripts, the whole gateway source, the push -- no secret file",
+               {"mgmg-sap/setup.ps1", "mgmg-sap/run.ps1", "mgmg-sap/schedule.ps1", "mgmg-sap/lib.ps1",
+                "mgmg-sap/gateway/package-lock.json", "mgmg-sap/gateway/src/server.js",
+                "mgmg-sap/gateway/src/history.js", "mgmg-sap/push/push-ar-aging.ps1"} <= set(names)
+               and len([n for n in names if n.startswith("mgmg-sap/gateway/src/")])
+               == len(list((root / "sap-gateway" / "src").glob("*.js")))
+               and not [n for n in names if n.rsplit("/", 1)[-1] in (".env", "push-settings.ps1")]
+               and all(src.is_file() for src, _ in mb.plan()))
+    saved = mb.OWN_FILES
+    mb.OWN_FILES = saved + (".env",)
+    try:
+        mb.plan()
+        refused = False
+    except SystemExit:
+        refused = True
+    finally:
+        mb.OWN_FILES = saved
+    check_true("a secret file in the list stops the build", refused)
+    with tempfile.TemporaryDirectory() as tmp:
+        gw = Path(tmp)
+        for platform in ("linuxx86_64", "ntamd64", "darwinarm64"):
+            (gw / mb.DRIVER.parent.parent / platform).mkdir(parents=True)
+            (gw / mb.DRIVER.parent.parent / platform / "hana-client.node").write_bytes(b"x")
+        removed = mb.prune_platforms(gw)
+        kept = sorted(p.name for p in (gw / mb.DRIVER.parent.parent).iterdir())
+        (gw / mb.DRIVER).unlink()
+        try:
+            mb.prune_platforms(gw)
+            missing_refused = False
+        except SystemExit:
+            missing_refused = True
+    check("the HANA driver: Windows x64 kept, the rest removed; none for Windows stops the build",
+          (removed, kept, missing_refused), (["darwinarm64", "linuxx86_64"], ["ntamd64"], True))
+
+    def tiny_pe(imports: list[str], delayed: list[str]) -> bytes:
+        # DOS stub -> PE32+ with one section at RVA 0x1000 holding the import tables and the names
+        data = bytearray(0x200 + 0x1000)
+        data[:2] = b"MZ"
+        struct.pack_into("<I", data, 0x3C, 0x40)
+        data[0x40:0x44] = b"PE\0\0"
+        struct.pack_into("<HHIIIHH", data, 0x44, 0x8664, 1, 0, 0, 0, 240, 0x2022)
+        optional = 0x58
+        struct.pack_into("<H", data, optional, 0x20B)
+        section = optional + 240
+        struct.pack_into("<8sIIII", data, section, b".rdata", 0x1000, 0x1000, 0x1000, 0x200)
+        at, names_at = 0x1000, 0x1800
+        struct.pack_into("<II", data, optional + 112 + 8, at, 20 * (len(imports) + 1))
+        for name in imports:
+            struct.pack_into("<IIIII", data, 0x200 + at - 0x1000, 0, 0, 0, names_at, 0)
+            data[0x200 + names_at - 0x1000:0x200 + names_at - 0x1000 + len(name)] = name.encode()
+            at, names_at = at + 20, names_at + 32
+        at += 20
+        struct.pack_into("<II", data, optional + 112 + 13 * 8, at, 32 * (len(delayed) + 1))
+        for name in delayed:
+            struct.pack_into("<II", data, 0x200 + at - 0x1000, 1, names_at)
+            data[0x200 + names_at - 0x1000:0x200 + names_at - 0x1000 + len(name)] = name.encode()
+            at, names_at = at + 32, names_at + 32
+        return bytes(data)
+
+    check("the driver check reads a Windows file's DLLs, delay-loaded ones too",
+          mb.pe_imports(tiny_pe(["KERNEL32.dll", "VCRUNTIME140.dll"], ["node.exe"])),
+          ["kernel32.dll", "vcruntime140.dll", "node.exe"])
+    check_true("a C++ runtime DLL would need an installation: not among the allowed ones",
+               "vcruntime140.dll" not in mb.WINDOWS_DLLS and "msvcp140.dll" not in mb.WINDOWS_DLLS
+               and {"kernel32.dll", "node.exe"} <= mb.WINDOWS_DLLS)
+    try:
+        mb.pe_imports(b"not a program")
+        rejected = False
+    except ValueError:
+        rejected = True
+    check_true("a file that isn't a Windows program is refused", rejected)
+
+    guide = (folder / "START-HERE.txt").read_text(encoding="utf-8")
+    check_true("START-HERE: the zip's own name, setup, the catch-up once, the task, Disconnect not Sign out",
+               f"Desktop\\{mb.ZIP_NAME}" in guide and "setup.ps1" in guide and "run.ps1 -CatchUpDays 45" in guide
+               and "schedule.ps1" in guide and "Disconnect" in guide and guide.isascii())
+    readme = (root / "scripts" / "sap-gateway-push" / "README.md").read_text(encoding="utf-8")
+    check_true("the push README tells how to run it without administrator rights",
+               "no-admin/make_bundle.py" in readme and "setup.ps1" in readme)
+
+
 def main() -> int:
     """Run every check.
 
@@ -17438,6 +17592,7 @@ def main() -> int:
         test_hub_process_1215,
         test_director_voice_1215,
         test_sap_catch_up_1215,
+        test_sap_no_admin_1215,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

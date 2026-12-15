@@ -80,6 +80,39 @@ Keep the machine (and `npm start`) running in the evening: the shop enters
 the day's sales into SAP around 18:00–20:00, and the 08:00 Billz → SAP
 check only sees what the last push carried.
 
+## Without administrator rights — one zip (2026-12-15)
+
+When nobody can sign in as administrator on the computer that pushes (the gateway PC's administrator password was
+changed after 27.11), the gateway and the push run as a **normal Windows user** from one folder:
+
+1. Build the zip here (needs node + npm; the gateway's packages are installed from its lock file, the HANA driver
+   kept for Windows x64 only — it loads Windows' own DLLs only, so nothing is installed there):
+   ```bash
+   python scripts/sap-gateway-push/no-admin/make_bundle.py ~/Downloads
+   ```
+   → `mgmg-sap.zip` (about 5 MB). No secret goes in: `gateway\.env` and `push\push-settings.ps1` are made on that
+   computer.
+2. On that computer (PowerShell, normal window) — `START-HERE.txt` inside says the same:
+   ```powershell
+   Expand-Archive -Path "$env:USERPROFILE\Desktop\mgmg-sap.zip" -DestinationPath $env:USERPROFILE
+   cd "$env:USERPROFILE\mgmg-sap"
+   powershell -ExecutionPolicy Bypass -File .\setup.ps1
+   ```
+   `setup.ps1` (safe to run again): fetches `node.exe` from nodejs.org (Node.js 24, SHA-256 checked) if the computer
+   has no Node.js 18+; reuses the `.env` of a gateway installed earlier on that computer, or makes a new one with a
+   generated `API_TOKEN` and opens Notepad for the HANA user (`HANA_SERVER`, `HANA_USER`, `HANA_PASSWORD`); takes
+   `$PushSecret` from an older push on the Desktop or in `C:\mgmg-push\`; leaves both files readable by that user
+   only; checks that HANA answers on its port, starts the gateway hidden (127.0.0.1 only), runs the push's `-Check`.
+3. Once: `powershell -ExecutionPolicy Bypass -File .\run.ps1 -CatchUpDays 45`.
+4. Every 30 minutes: `powershell -ExecutionPolicy Bypass -File .\schedule.ps1` — a task «MGMG SAP push» for **that
+   user** (the only kind a normal user may make): each run starts the gateway when it doesn't answer (or lost HANA),
+   then pushes. It runs while the user is signed in — leave Remote Desktop with the X (Disconnect), never Sign out;
+   after a restart nothing runs until someone signs in. With administrator rights later, `install-task.ps1` (SYSTEM)
+   is better — remove the user's task first. Only one computer should push.
+
+The gateway's own lines (started, HANA errors — never SAP data) go to `gateway\gateway.log`. Test:
+`test_sap_no_admin_1215`.
+
 ## Troubleshooting
 
 - **"Fill in … at the top of this file first"** — one of the four values is

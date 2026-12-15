@@ -1,0 +1,42 @@
+MGMG SAP gateway + push WITHOUT administrator rights (2026-12-15)
+====================================================================
+
+The SAP gateway (reads SAP HANA, read-only) and the push (sends SAP data to the
+Command Center every 30 minutes) in one folder, run as your own Windows user.
+No installation, no administrator.
+
+1. Unzip into your own user folder. In Windows PowerShell (normal window):
+
+     Expand-Archive -Path "$env:USERPROFILE\Desktop\mgmg-sap.zip" -DestinationPath $env:USERPROFILE
+     cd "$env:USERPROFILE\mgmg-sap"
+
+   (change the first path if the zip is somewhere else than the Desktop)
+
+2. Set up and check:
+
+     powershell -ExecutionPolicy Bypass -File .\setup.ps1
+
+   It gets node.exe from nodejs.org if this computer has no Node.js, finds or
+   makes the gateway's settings (gateway\.env) and the push's settings, starts
+   the gateway hidden and checks SAP HANA and the Command Center. When a value
+   has to come from you (the HANA user and password, the push secret) it opens
+   Notepad and says which one: save, close Notepad, run setup.ps1 again.
+
+3. Once, the catch-up (the days the push missed):
+
+     powershell -ExecutionPolicy Bypass -File .\run.ps1 -CatchUpDays 45
+
+4. Every 30 minutes from now on:
+
+     powershell -ExecutionPolicy Bypass -File .\schedule.ps1
+
+Good to know
+- It runs while your user is signed in. Leave Remote Desktop with the X
+  (Disconnect), never "Sign out". After a restart nothing runs until someone
+  signs in to this account.
+- gateway\.env and push\push-settings.ps1 hold the secrets: only your user can
+  read them. Never send them in a chat.
+- One push at a time: if the push comes back on another computer, stop this
+  one (Unregister-ScheduledTask -TaskName "MGMG SAP push").
+- A problem? Run run.ps1 by hand and read its lines; the gateway's own lines
+  are in gateway\gateway.log. Admin Bot /texnik shows the pushes that arrive.
