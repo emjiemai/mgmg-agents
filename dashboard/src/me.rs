@@ -160,12 +160,21 @@ impl MeService {
         Ok((session.to_string(), lang.to_string()))
     }
 
-    /// This person's windows (`days` and `lang` already checked).
-    pub async fn window(&self, session: &str, days: &str, lang: Option<&str>) -> Result<Value, MeError> {
+    /// This person's windows (`days`, `lang` and `day` already checked).
+    pub async fn window(
+        &self,
+        session: &str,
+        days: &str,
+        lang: Option<&str>,
+        day: Option<&str>,
+    ) -> Result<Value, MeError> {
         let Some((base, key)) = &self.target else { return Err(MeError::Unavailable) };
         let mut query = vec![("days", days)];
         if let Some(lang) = lang {
             query.push(("lang", lang));
+        }
+        if let Some(day) = day {
+            query.push(("day", day));
         }
         let request =
             self.client.get(format!("{base}/hub/me")).bearer_auth(key).header("x-hub-session", session).query(&query);
@@ -225,6 +234,15 @@ pub async fn enter(State(state): State<AppState>, headers: HeaderMap, Query(quer
 pub struct MeQuery {
     days: Option<String>,
     lang: Option<String>,
+    /// The work process's day (2026-12-15): `YYYY-MM-DD`; mgmg-api keeps it to the last 14 days.
+    day: Option<String>,
+}
+
+/// A calendar day as the page sends it — anything else is never sent on.
+fn plain_day(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(i, b)| if i == 4 || i == 7 { *b == b'-' } else { b.is_ascii_digit() })
 }
 
 fn json_answer(status: StatusCode, body: Value, clear: bool) -> Response {
@@ -242,7 +260,8 @@ pub async fn me(State(state): State<AppState>, headers: HeaderMap, Query(query):
     };
     let days = query.days.as_deref().filter(|d| DAYS.contains(d)).unwrap_or("30");
     let lang = query.lang.as_deref().filter(|l| LANGS.contains(l));
-    match state.me.window(session, days, lang).await {
+    let day = query.day.as_deref().filter(|d| plain_day(d));
+    match state.me.window(session, days, lang, day).await {
         Ok(value) => json_answer(StatusCode::OK, value, false),
         Err(MeError::Expired) => json_answer(StatusCode::UNAUTHORIZED, json!({"error": "expired"}), true),
         Err(MeError::Inactive) => json_answer(StatusCode::FORBIDDEN, json!({"error": "inactive"}), true),

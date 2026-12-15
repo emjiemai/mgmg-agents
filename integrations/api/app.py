@@ -434,7 +434,7 @@ async def sap_gateway_push_webhook(tool: str, secret: str, request: Request) -> 
 
 
 @app.post("/webhooks/sap-data/{dataset}/{secret}")
-async def sap_data_webhook(dataset: str, secret: str, request: Request) -> dict[str, Any]:
+async def sap_data_webhook(dataset: str, secret: str, request: Request, background: BackgroundTasks) -> dict[str, Any]:
     """Receive every row of one kind from a complete gateway tool (2026-10-03).
 
     The push script (``scripts/sap-gateway-push/``) sends one POST per kind —
@@ -454,7 +454,17 @@ async def sap_data_webhook(dataset: str, secret: str, request: Request) -> dict[
         return {"ok": False, "error": "body is not JSON"}
     if not isinstance(payload, dict):
         return {"ok": False, "error": "body must be {\"rows\": [...]}"}
-    return await sap_push_handler.handle_full_push(dataset, payload, uuid.uuid4())
+    result = await sap_push_handler.handle_full_push(dataset, payload, uuid.uuid4())
+    if dataset == "sales_lines" and result.get("ok"):
+        # A catch-up (-CatchUpDays, 2026-12-15): its older days go into plan facts now, not at the next hourly collect
+        # — by then a regular two-week push may have replaced it.
+        from integrations.common.timeutil import today_local
+        from integrations.org_bot import plan_facts
+
+        rows = payload.get("rows")
+        if plan_facts.reaches_back(rows if isinstance(rows, list) else [rows], today_local()):
+            background.add_task(plan_facts.collect, True)
+    return result
 
 
 @app.post("/webhooks/garmin-lead/{secret}")

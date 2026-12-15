@@ -67,6 +67,15 @@ the first run after it appears — nothing to change in the script:
    `Get-ScheduledTaskInfo -TaskName "MGMG SAP push"` (`LastTaskResult` 0 =
    good, 1 = a problem — run the script by hand to see it, 2 = settings not filled in).
 
+5. **After the push has stopped (catch-up, 2026-12-15).** The regular run sends two weeks of invoices. When it has
+   been off longer (since 27.11.2026 the task was gone), run it **once by hand** with more days — at most 92, the
+   gateway's limit — so the month's plan facts and PULSE get the days in between:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File push-ar-aging.ps1 -CatchUpDays 45
+   ```
+   It prints `Catch-up: invoices from …`; mgmg-api keeps those lines at once (before the next regular run replaces
+   them). Payments, goods receipts and transfers already go 45 days back every run.
+
 Keep the machine (and `npm start`) running in the evening: the shop enters
 the day's sales into SAP around 18:00–20:00, and the 08:00 Billz → SAP
 check only sees what the last push carried.

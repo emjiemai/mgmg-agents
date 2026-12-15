@@ -1454,7 +1454,7 @@ async def _handle_message(message: dict[str, Any], run_id: uuid.UUID, background
 
     if has_media:
         background.add_task(_dispatch_director_media, telegram_user_id, message.get("message_id"), caption, run_id,
-                            cheques.image_of(message))
+                            cheques.image_of(message), _voice_of(message))
     else:
         background.add_task(_dispatch_director_task, telegram_user_id, text, message.get("message_id"), run_id)
     return "queued"
@@ -2736,9 +2736,12 @@ def _plain(text: str | None) -> str:
 
 
 async def _dispatch_director_task(
-    director_telegram_user_id: int, raw_message: str, source_message_id: int | None, run_id: uuid.UUID
+    director_telegram_user_id: int, raw_message: str, source_message_id: int | None, run_id: uuid.UUID,
+    voice: bool = False,
 ) -> None:
     """Classify a Director's message and dispatch it — runs in the background.
+
+    ``voice``: the text is what he said in a voice message (15.12) — a task made from it carries the voice itself.
 
     Wrapped end-to-end in try/except: a failure here must be logged and
     best-effort reported to the Director, never raised, since nothing awaits
@@ -2811,7 +2814,7 @@ async def _dispatch_director_task(
         if target_type == "employee":
             await _propose_task(
                 director_telegram_user_id, source_message_id, raw_message, task_summary, target_role, run_id,
-                due_date, person, expected_result=expected,
+                due_date, person, has_media=voice, expected_result=expected,
             )
         elif target_type == "agent":
             precomputed, speculative = speculative, None
@@ -3480,9 +3483,53 @@ async def _handle_task_due(rest: str, callback: dict[str, Any], run_id: uuid.UUI
 # ------------------------------------------------------------------- media/files
 
 
+def _voice_of(message: dict[str, Any]) -> dict[str, Any] | None:
+    """The voice / audio file a Director's message carries (kind, file_id, mime, size), else None."""
+    found = report_media.file_of(message)
+    return found if found and found["kind"] in report_media.LISTEN_KINDS else None
+
+
+def _voice_question(voice: dict[str, Any] | None, caption: str) -> bool:
+    """A voice / audio from the Director with no caption is heard as his words (15.12); with a caption the caption
+    decides, as for any file. Off with ``DIRECTOR_VOICE_ENABLED=false``; too big to download: the old path."""
+    return (voice is not None and not (caption or "").strip() and settings.director_voice_enabled
+            and voice.get("kind") in report_media.LISTEN_KINDS
+            and report_media.readable(str(voice["kind"]), int(voice.get("size") or 0)))
+
+
+async def _voice_text(voice: dict[str, Any], run_id: uuid.UUID) -> str:
+    """The Director's voice message written down (raises when it can't be downloaded or read)."""
+    async with TelegramBot(
+        agent=AGENT, run_id=run_id, bot_token=settings.ops_manager_bot_telegram_bot_token.get_secret_value()
+    ) as bot:
+        data = await bot.download_file(voice["file_id"], max_bytes=report_media.MAX_AUDIO_BYTES)
+    return await report_media.to_text(str(voice["kind"]), data, voice.get("mime"), run_id,
+                                      prompt=report_media.DIRECTOR_LISTEN_PROMPT, agent=AGENT)
+
+
+async def _director_voice(director_id: int, source_message_id: int, voice: dict[str, Any], run_id: uuid.UUID) -> bool:
+    """The Director's voice message (15.12): what he said goes the way typed text goes — a task (the voice rides with
+    it), a question to the analyst, a clarification — after he is shown what was heard. False = nothing made out.
+
+    What was said is never logged (the Director's order of 07.10.2026) — the kind and the length only."""
+    try:
+        text = report_media.heard(await _voice_text(voice, run_id))
+    except Exception as exc:  # noqa: BLE001 — a failed read leaves the voice to the people list
+        log.warning("The Director's voice message not read as text ({})", type(exc).__name__)
+        text = ""
+    await log_action(agent=AGENT, action="director_voice", target_system="openrouter",
+                     status="success" if text else "failure", run_id=run_id, mode="read",
+                     payload={"kind": voice.get("kind"), "chars": len(text)})
+    if not text:
+        return False
+    await _answer_reply(director_id, run_id, report_media.heard_line(text), source_message_id)
+    await _dispatch_director_task(director_id, text, source_message_id, run_id, voice=True)
+    return True
+
+
 async def _dispatch_director_media(
     director_telegram_user_id: int, source_message_id: int | None, caption: str, run_id: uuid.UUID,
-    image: tuple[str, str] | None = None,
+    image: tuple[str, str] | None = None, voice: dict[str, Any] | None = None,
 ) -> None:
     """Classify a Director's media/file by its caption and dispatch it.
 
@@ -3500,10 +3547,22 @@ async def _dispatch_director_media(
         run_id: UUID grouping this webhook call's audit rows.
         image: The picture's (file_id, mime) when the media is one — read
             first as a possible cheque (``cheques.py``, 2026-10-14).
+        voice: The voice / audio file (``_voice_of``) — with no caption it is
+            heard as his words (``_director_voice``, 2026-12-15).
     """
     if source_message_id is None:
         log.warning("Media message from {} had no message_id, cannot forward", director_telegram_user_id)
         await _safe_notify_failure(director_telegram_user_id, run_id)
+        return
+
+    if voice is not None and _voice_question(voice, caption):
+        try:
+            if await _director_voice(director_telegram_user_id, source_message_id, voice, run_id):
+                return
+            await _reply(director_telegram_user_id, run_id, report_media.UNHEARD_TEXT)
+        except Exception as exc:  # noqa: BLE001 — the voice still reaches the people list
+            log.error("The Director's voice message failed ({}), the people list takes it", type(exc).__name__)
+        await _ask_media_target(director_telegram_user_id, source_message_id, caption, run_id)
         return
 
     if image is not None and settings.cheque_reader_enabled:

@@ -60,9 +60,11 @@ One row per document line of A/R invoices (`ObjType` 13) and A/R credit
 notes (14) **dated or entered** in the range — "entered" so a sale typed in
 days later is still seen (the Billz check reports such late entries).
 
-Input: `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}`. Validate: real dates,
-`from <= to`, range at most **31 days**.
-Rows: about 10–15 lines a day; the script asks for 14 days (~150–200 rows).
+Input: `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD", "limit": n}`. Validate: real dates,
+`from <= to`, range at most **92 days** (`sap-gateway/src/sales-by-date.js`, `MAX_DAYS`), `limit` 1–50 000
+(default 10 000).
+Rows: about 10–15 lines a day; the script asks for 14 days (~150–200 rows). After a stopped push, one run by hand
+with `-CatchUpDays N` (≤ 92) asks for N days and a 50 000 limit (2026-12-15).
 
 ```sql
 SELECT 13 AS "ObjType", T0."DocEntry", T0."DocNum", T0."CardCode", T0."CardName",

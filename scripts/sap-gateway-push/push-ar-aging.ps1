@@ -22,12 +22,14 @@
 #   powershell -ExecutionPolicy Bypass -File push-ar-aging.ps1
 # Check the setup without pushing anything:
 #   powershell -ExecutionPolicy Bypass -File push-ar-aging.ps1 -Check
+# Catch up after the push stopped (2026-12-15): once, by hand, more days of invoices (at most 92 -- the gateway's limit):
+#   powershell -ExecutionPolicy Bypass -File push-ar-aging.ps1 -CatchUpDays 45
 # Schedule: Task Scheduler, every 30 minutes (README.md). Same file name as
 # before, so an existing scheduled task keeps working.
 # Nothing is written to disk here (2026-10-16, the owner): every push is
 # recorded by the Command Center itself (agent_actions, IT's /texnik report).
 
-param([switch]$Check)
+param([switch]$Check, [ValidateRange(0, 92)][int]$CatchUpDays = 0)
 
 $GatewayUrl = "http://localhost:3000"              # or "http://[::1]:3000" if localhost doesn't resolve
 $GatewayToken = "PASTE_GATEWAY_API_TOKEN_HERE"     # API_TOKEN from the gateway's .env
@@ -63,6 +65,14 @@ $script:Failures = 0
 # How many days of invoices get_sales_by_date is asked for: the Billz check
 # looks two weeks back (a cheque never entered is reported until it is).
 $SalesDays = 14
+$SalesLimit = 10000
+# -CatchUpDays N (2026-12-15): after the push stopped (27.11.2026 -- the scheduled task was gone), one run by hand asks
+# for N days, so the month's plan facts get the days the regular two weeks no longer reach. The Command Center keeps
+# such a push at once (plan_facts.reaches_back), before the next regular push replaces it.
+if ($CatchUpDays -gt 0) {
+    $SalesDays = $CatchUpDays
+    $SalesLimit = 50000
+}
 
 # The columns each complete tool must return (docs/sap-gateway-tools.md).
 $ExpectedColumns = @{
@@ -346,7 +356,8 @@ try {
     $openInvoices = Push-CompleteTool -Tool "get_open_invoices" -Body '{"limit":1000}' -Kinds @("ar_open") -Limit 1000
     $from = (Get-Date).AddDays(-$SalesDays).ToString("yyyy-MM-dd")
     $to = (Get-Date).ToString("yyyy-MM-dd")
-    [void](Push-CompleteTool -Tool "get_sales_by_date" -Body ('{"from":"' + $from + '","to":"' + $to + '"}') -Kinds @("sales", "sales_lines"))
+    if ($CatchUpDays -gt 0) { Write-Log "Catch-up: invoices from $from (the last $SalesDays days)." }
+    [void](Push-CompleteTool -Tool "get_sales_by_date" -Body ('{"from":"' + $from + '","to":"' + $to + '","limit":' + $SalesLimit + '}') -Kinds @("sales", "sales_lines") -Limit $SalesLimit)
     [void](Push-CompleteTool -Tool "get_stock_value" -Body '{}' -Kinds @("stock_value"))
     [void](Push-CompleteTool -Tool "get_supplier_balances" -Body '{"limit":5000}' -Kinds @("supplier_balances") -Limit 5000)
 

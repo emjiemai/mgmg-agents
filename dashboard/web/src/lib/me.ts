@@ -4,6 +4,7 @@
  */
 
 import type { L, Lang } from "./i18n";
+import type { Process, Questions } from "./work";
 
 export type Level = "high" | "medium" | "good" | "low";
 
@@ -118,7 +119,7 @@ export interface Systems {
   feedAt: string | null;
 }
 
-export type WindowName = "company" | "team" | "systems" | "self";
+export type WindowName = "questions" | "process" | "company" | "team" | "systems" | "self";
 
 export interface MeWindow {
   version: number;
@@ -132,6 +133,10 @@ export interface MeWindow {
   team?: Board | null;
   company?: Board | null;
   systems?: Systems | null;
+  /** The Director's five questions (2026-12-15). */
+  questions?: Questions | null;
+  /** One day of work: the Director everyone's, a manager his team's (2026-12-15). */
+  process?: Process | null;
   insights?: Insights | null;
 }
 

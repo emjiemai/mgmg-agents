@@ -1,7 +1,8 @@
 """Personal windows: the two routes only the EMJIEM Hub's server calls (2026-12-14, spec 40, integrations/hub/).
 
     POST /hub/session  {"token": <the /sahifa link's token>} → {"session", "hours", "lang"} — a link works once
-    GET  /hub/me       header X-Hub-Session: <session>, ?days=7|30|90, ?lang=uz|ru|en → the person's windows
+    GET  /hub/me       header X-Hub-Session: <session>, ?days=7|30|90, ?lang=uz|ru|en, ?day=YYYY-MM-DD (the work
+                       process's day, one of the last 14; else today) → the person's windows
 
 Both need ``Authorization: Bearer <HUB_FEED_SECRET>`` — the same key as /hub/feed; no key set = 404. The person is
 read again on every request: a removed person (or a changed role) gets the new answer at once, not when the session
@@ -89,7 +90,9 @@ async def me(request: Request) -> Response:
         days = int(request.query_params.get("days") or 30)
     except ValueError:
         days = 30
-    body = await windows.build(employee, days, request.query_params.get("lang"))
+    day = request.query_params.get("day")
+    body = await windows.build(employee, days, request.query_params.get("lang"),
+                               asked_day=day if isinstance(day, str) and len(day) == 10 else None)
     key, now = str(employee["id"]), clock.monotonic()
     if now - _viewed.get(key, -1e9) >= VIEW_LOG_MINUTES * 60:
         _viewed[key] = now

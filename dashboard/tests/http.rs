@@ -66,7 +66,7 @@ async fn upstream() -> Upstream {
                     return (StatusCode::UNAUTHORIZED, axum::Json(json!({"detail": "unauthorized"})));
                 }
                 match headers.get("x-hub-session").and_then(|v| v.to_str().ok()) {
-                    Some("sess1") => (StatusCode::OK, axum::Json(json!({"version": 1, "windows": ["self"], "days": q.get("days"), "lang": q.get("lang")}))),
+                    Some("sess1") => (StatusCode::OK, axum::Json(json!({"version": 1, "windows": ["self"], "days": q.get("days"), "lang": q.get("lang"), "day": q.get("day")}))),
                     Some("gone") => (StatusCode::FORBIDDEN, axum::Json(json!({"detail": "not active"}))),
                     _ => (StatusCode::UNAUTHORIZED, axum::Json(json!({"detail": "expired"}))),
                 }
@@ -409,6 +409,13 @@ async fn a_bot_link_opens_the_persons_own_window_once() {
     let (_, _, body) = call(&app, with_cookie("/api/me?days=999&lang=fr", "hub_me=sess1")).await;
     let window: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!((window["days"].as_str(), window.get("lang").and_then(Value::as_str)), (Some("30"), None));
+    // the work process's day: a plain date goes on, anything else is dropped
+    let (_, _, body) = call(&app, with_cookie("/api/me?day=2026-12-14", "hub_me=sess1")).await;
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["day"].as_str(), Some("2026-12-14"));
+    for bad in ["2026-12-1", "2026_12_14", "2026-12-14x", "../../x", "2026-1a-14"] {
+        let (_, _, body) = call(&app, with_cookie(&format!("/api/me?day={bad}"), "hub_me=sess1")).await;
+        assert!(serde_json::from_slice::<Value>(&body).unwrap()["day"].is_null(), "{bad}");
+    }
 
     // no session, an expired one, a removed person
     let (status, _, body) = call(&app, get_req("/api/me")).await;

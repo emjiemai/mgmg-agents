@@ -153,6 +153,16 @@ flag to call the right one).
   and the Director gets an 8-button role picker (`dispatchrole:{role}:{id}`)
   — tapping one dispatches immediately, same as above.
 
+- **A voice / audio without a caption (2026-12-15, the owner: voice questions for the Boss)**: written down by
+  the AI (`report_media.DIRECTOR_LISTEN_PROMPT` — his words, never answered; Uzbek in Cyrillic) and routed
+  exactly like his typed text through `_dispatch_director_task` — a task (the voice itself rides with it,
+  `has_media`), a question to the analyst, a clarification. He is shown what was heard first, as a reply under
+  the voice («🎙 Эшитдим: …»), so a misheard word is seen before anything goes out (the task card still waits for
+  📨). Nothing made out, or the download failed → «овозли хабарни матнга айлантира олмадим» and the people list
+  as before. With a caption the caption decides. Logged: `director_voice` {kind, chars} — never what he said.
+  `DIRECTOR_VOICE_ENABLED` (true; false = the people list as before). Code: `ops_manager._voice_of`,
+  `_voice_question`, `_director_voice`; test `test_director_voice_1215`.
+
 Deliberately excluded from "media": stickers, contacts, locations, polls, and
 video notes (round videos) — none of these support a caption in the Bot API,
 which the Start/Done card edit relies on, so forwarding them would need a

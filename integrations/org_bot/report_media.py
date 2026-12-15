@@ -43,6 +43,16 @@ language spoken; Uzbek in Cyrillic script. Keep numbers, names of customers, pla
 products exactly. Remove only filler ("ээ", "мм"). Add nothing, explain nothing. If nothing \
 can be made out, reply exactly: -"""
 
+# The Director's own voice message (2026-12-15): his words to the bot — a task for his people or a question about the
+# business. Written down only; the router decides what it is, exactly as for a typed message.
+DIRECTOR_LISTEN_PROMPT = """You transcribe the Director's voice message to his company's work bot at MGMG \
+(Tashkent: Garmin watch shops, Primus laundry equipment, Londry self-service laundries). It is a task for \
+his staff or a question about the business. The speech is Uzbek or Russian, often mixed. Write down what \
+was said, in the language spoken; Uzbek in Cyrillic script. Keep names of people, customers, places, \
+products, numbers and dates exactly. Remove only filler ("ээ", "мм"). Do not answer it, add nothing, \
+explain nothing. If nothing can be made out, reply exactly: -"""
+HEARD_CHARS = 3000  # a longer voice message is cut: a task card and the router take no more
+
 WATCH_PROMPT = """An employee sent this video as their daily work report at MGMG (Tashkent: \
 Garmin watch shops, Primus laundry equipment, Londry self-service laundries). In Uzbek, \
 Cyrillic script, write at most three short sentences: what the video shows of the work \
@@ -103,15 +113,37 @@ def readable(kind: str, size: int) -> bool:
     return False
 
 
-async def to_text(kind: str, data: bytes, mime: str | None, run_id: uuid.UUID) -> str:
-    """Voice → what was said; video → what it shows and says. Raises OpenRouterError when the AI can't."""
+async def to_text(kind: str, data: bytes, mime: str | None, run_id: uuid.UUID, prompt: str | None = None,
+                  agent: str = AGENT) -> str:
+    """Voice → what was said; video → what it shows and says. Raises OpenRouterError when the AI can't.
+    ``prompt``: another listener's instructions (the Director's own voice, 15.12); default = an employee's report."""
     from integrations.ai.openrouter_client import OpenRouterClient
 
-    async with OpenRouterClient(agent=AGENT, run_id=run_id, model_override=settings.ops_manager_bot_model,
+    async with OpenRouterClient(agent=agent, run_id=run_id, model_override=settings.ops_manager_bot_model,
                                 fallback_override=settings.ops_manager_bot_fallback_models, timeout=180.0) as ai:
         if kind in LISTEN_KINDS:
-            return await ai.media_text(LISTEN_PROMPT, "Transcribe this report.", data, "audio", audio_format(mime))
+            return await ai.media_text(prompt or LISTEN_PROMPT,
+                                       "Transcribe this report." if prompt is None else "Transcribe this voice message.",
+                                       data, "audio", audio_format(mime))
         return await ai.media_text(WATCH_PROMPT, "Describe this work report video.", data, "video", video_mime(mime))
+
+
+def heard(text: str | None) -> str:
+    """What the Director said, ready to route like a typed message — «» when nothing was made out («-»)."""
+    value = "\n".join(" ".join(line.split()) for line in (text or "").strip().splitlines()).strip()
+    if not value or value == "-":
+        return ""
+    return value if len(value) <= HEARD_CHARS else value[: HEARD_CHARS - 1].rstrip() + "…"
+
+
+def heard_line(text: str) -> str:
+    """Shown to the Director under his voice message, so a misheard word is seen before anything goes out."""
+    from integrations.telegram.bot import escape
+
+    return f"🎙 Эшитдим:\n<i>{escape(text[:1500])}</i>"
+
+
+UNHEARD_TEXT = "🎙 Овозли хабарни матнга айлантира олмадим — кимга юборишни белгиланг."
 
 
 def done_text(kind: str, line: str) -> str:

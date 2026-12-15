@@ -113,3 +113,10 @@ Connect the register's Google Sheet (`DUTIES_SHEET_ID`) so heads can fix their r
   by the SAP user. Warehouse receipts / issues and spare parts used: not pushed by the gateway yet.
 
 **2026-11-11 — cancelled invoices:** `plan_facts.collect` removes kept `sales_facts` documents dated inside the push window (13 days from SAP's last send) that the push no longer carries (cancelled in SAP); nothing is removed when the push is empty.
+
+**2026-12-15 — catching up after a stopped push:** the push stopped on 27.11 (the scheduled task was gone), and the
+regular run sends only 14 days — the days in between would never reach `sales_facts` (December's plan facts start
+01.12). One run by hand with `push-ar-aging.ps1 -CatchUpDays N` (≤ 92, the gateway's limit; up to 50 000 lines) sends
+more; mgmg-api collects a sales-lines push that reaches further back than the regular window **at once**
+(`plan_facts.reaches_back` → `collect(force=True)` in the background) — the next regular push replaces it within half
+an hour, possibly before the hourly collect. Test `test_sap_catch_up_1215`.

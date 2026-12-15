@@ -16501,9 +16501,10 @@ def test_hub_windows_1214() -> None:
             return {"id": uuid.uuid4(), "telegram_user_id": 100 + len(role), "role": role, "status": "active",
                     "display_name": "Ali", "full_name": "Алишер Каримов", "address_form": "aka", "lang": "uz", **extra}
 
-        check("the Director: company, system, own day", windows.windows_of(emp("operatsion_direktor")),
-              ["company", "systems", "self"])
-        check("the Garmin manager: his team, own day", windows.windows_of(emp("garmin_manager")), ["team", "self"])
+        check("the Director: five questions, the work process, company, system, own day (15.12)",
+              windows.windows_of(emp("operatsion_direktor")), ["questions", "process", "company", "systems", "self"])
+        check("the Garmin manager: his team's work process, his team, own day", windows.windows_of(emp("garmin_manager")),
+              ["process", "team", "self"])
         check_true("everyone else: only their own day",
                    all(windows.windows_of(emp(r)) == ["self"] for r in ("b2b_sotuv", "it", "buxgalteriya", "garmin_sotuv", "londry")))
         check("language: asked, else the person's own", (windows.lang_of(emp("it"), "en"), windows.lang_of(emp("it", lang="ru")),
@@ -16586,9 +16587,21 @@ def test_hub_windows_1214() -> None:
         async def no_ai(facts, langs, audience):
             return None
 
+        from integrations.hub import process as hub_process
+        from integrations.hub import questions as hub_questions
+        process_scopes: list = []
+
+        async def fake_process(employee, asked_day=None, now=None):
+            process_scopes.append((employee["role"], asked_day))
+            return {"scope": "company" if employee["role"] == "operatsion_direktor" else "team", "people": []}
+
+        async def fake_questions(feed, now=None):
+            return {"at": "", "items": []}
+
         patches = [(pulse_data, "overview", fake_overview), (pulse_data, "person", fake_person),
                    (windows, "fetch_all", fake_fetch_all), (store, "is_day_off", fake_day_off),
-                   (hub_feed, "cached", fake_cached), (insights, "ask_ai", no_ai)]
+                   (hub_feed, "cached", fake_cached), (insights, "ask_ai", no_ai),
+                   (hub_process, "build", fake_process), (hub_questions, "build", fake_questions)]
         originals = [(m, n, getattr(m, n)) for m, n, _ in patches]
         for m, n, v in patches:
             setattr(m, n, v)
@@ -16605,17 +16618,22 @@ def test_hub_windows_1214() -> None:
         finally:
             for m, n, v in originals:
                 setattr(m, n, v)
-        check_true("the Director's window: company, system and own day",
-                   boss["windows"] == ["company", "systems", "self"] and boss["company"] and boss["systems"] and "team" not in boss)
-        check_true("an employee's window has only their own day — no board, no system, no names but theirs",
-                   seller["windows"] == ["self"] and not {"company", "team", "systems"} & set(seller)
+        check_true("the Director's window: five questions, the work process, company, system and own day",
+                   boss["windows"] == ["questions", "process", "company", "systems", "self"] and boss["company"]
+                   and boss["systems"] and boss["questions"] is not None and boss["process"]["scope"] == "company"
+                   and "team" not in boss)
+        check_true("an employee's window has only their own day — no board, no system, no work process, no names but theirs",
+                   seller["windows"] == ["self"] and not {"company", "team", "systems", "questions", "process"} & set(seller)
                    and not any(n in json.dumps(seller, ensure_ascii=False, default=str) for n in board_names))
         check("an employee's own task and month", (seller["self"]["tasks"][0]["code"], seller["self"]["counts"]["overdue"],
                                                     seller["self"]["month"]["tasksDone"]), ("T-2026-12-0101", 1, 5))
         check("the employee's language is their own", seller["lang"], "ru")
         check("the Garmin manager's board is his team's", overview_scopes[-1], ("garmin_sotuv",))
-        check_true("the Garmin manager's window: team and own day only",
-                   manager["windows"] == ["team", "self"] and manager["team"] and not {"company", "systems"} & set(manager))
+        check_true("the Garmin manager's window: his team's work process, team and own day only",
+                   manager["windows"] == ["process", "team", "self"] and manager["team"]
+                   and manager["process"]["scope"] == "team" and not {"company", "systems", "questions"} & set(manager))
+        check_true("the work process is built only for the Director and the Garmin manager",
+                   sorted({r for r, _ in process_scopes}) == ["garmin_manager", "operatsion_direktor"])
         check_true("the Director's board is everyone's (scope None)", None in overview_scopes[:3])
         check_true("a failing window is named, the others stay",
                    broken["company"] is None and "company" in broken["problems"] and broken["self"] is not None)
@@ -16755,7 +16773,10 @@ def test_hub_windows_1214() -> None:
         async def fake_log(**kw):
             logged.append(kw["action"])
 
-        async def fake_build(employee, days=30, asked_lang=None, now=None):
+        asked_days: list = []
+
+        async def fake_build(employee, days=30, asked_lang=None, now=None, asked_day=None):
+            asked_days.append(asked_day)
             return {"version": 1, "windows": windows.windows_of(employee), "problems": [], "days": days}
 
         route_patches = [(access, "redeem", fake_redeem), (hub_windows, "_person", fake_person_row),
@@ -16774,6 +16795,9 @@ def test_hub_windows_1214() -> None:
             check("a bad body: 400", client.post("/hub/session", json={"token": 5}, headers=key).status_code, 400)
             me = client.get("/hub/me?days=7", headers={**key, "X-Hub-Session": access.session_token(7)})
             check("the window with a session", (me.status_code, me.json()["windows"], me.json()["days"]), (200, ["self"], 7))
+            client.get("/hub/me?day=2026-12-10", headers={**key, "X-Hub-Session": access.session_token(7)})
+            client.get("/hub/me?day=" + "9" * 40, headers={**key, "X-Hub-Session": access.session_token(7)})
+            check("the work process's day is passed on; anything not day-shaped isn't", asked_days[-2:], ["2026-12-10", None])
             check("a session of a removed person: 403",
                   client.get("/hub/me", headers={**key, "X-Hub-Session": access.session_token(8)}).status_code, 403)
             check("no session: 401 «expired»", client.get("/hub/me", headers=key).json(), {"detail": "expired"})
@@ -16847,6 +16871,483 @@ def test_hub_windows_1214() -> None:
         settings.hub_public_url = saved["hub"]
         settings.hub_feed_secret = saved["feed"]
         insights._kept.clear()
+
+def test_hub_process_1215() -> None:
+    """15.12.2026 (the owner: «export all the working process to /sahifa»): the Director's window shows one day of work
+    — each person's report in full, task steps, duty cards, complaints, leads, explanations, the system's scheduled runs,
+    the open tasks — and the five questions a vendor's deck asked, answered from our own data with where each number
+    comes from and how old it is. The Garmin manager sees his team's day only. A source that stopped is dated, never
+    projected; two systems' sales are never added up; a complaint shows no customer's words or phone."""
+    print("EMJIEM Hub: the work process and the five questions (15.12.2026)")
+    import asyncio
+    import json
+    import re
+    from datetime import date, datetime, timedelta
+    from pathlib import Path
+
+    from integrations.common.timeutil import TASHKENT
+    from integrations.hub import process, questions
+    from integrations.org_bot import morning_digest, store
+    from integrations.org_bot.morning_digest import DayActions
+    from integrations.org_bot.old_stock import Row
+
+    root = Path(__file__).resolve().parent.parent
+    today = date(2026, 12, 15)  # a Tuesday
+    at = lambda d, h, m=0: datetime(d.year, d.month, d.day, h, m, tzinfo=TASHKENT)  # noqa: E731
+
+    # ---- the day switch: the last 14 days and nothing else
+    days = process.choices(today)
+    check("14 days, newest first", (days[0], days[-1], len(days)), ("2026-12-15", "2026-12-02", 14))
+    check("a day the page offers is taken; anything else is today",
+          [process.pick_day(x, today) for x in ("2026-12-10", "2026-12-01", "2026-12-16", "../x", None)],
+          [date(2026, 12, 10), today, today, today, today])
+
+    # ---- a report in one word
+    rv = process.report_view
+    sent = rv({"status": "submitted", "content": "Иш\nқилдим", "submitted_at": at(today, 17, 42), "media_count": 2}, False)
+    check("sent: time, the text with its lines, files", (sent["state"], sent["at"], sent["text"], sent["files"]),
+          ("sent", "2026-12-15T17:42+05:00", "Иш\nқилдим", 2))
+    built = rv({"status": "submitted", "content": "[чатдан тузилди] Омбор", "auto_built": True}, True)
+    check("put together at 22:00 from chat: «built», the mark left out", (built["state"], built["text"]), ("built", "Омбор"))
+    late = rv({"status": "asked", "late_content": "Кеч ёздим"}, True)
+    check("sent after the day closed: late, waiting for the manager", (late["state"], late["lateDecision"]), ("late", "waiting"))
+    check("not asked / excused / waiting before 22:00 / missing after",
+          [rv(None, True)["state"], rv({"status": "excused", "content": "x"}, True)["state"],
+           rv({"status": "asked"}, False)["state"], rv({"status": "asked"}, True)["state"]],
+          ["none", "excused", "waiting", "missing"])
+    check("a long report is cut; the full one stays in the bot",
+          len(rv({"status": "submitted", "content": "ж" * 5000}, True)["text"]), process.REPORT_CHARS)
+
+    # ---- one day: people, the system's runs, totals
+    staff = [{"id": "p1", "telegram_user_id": 11, "full_name": "Алишер Каримов", "role": "garmin_sotuv"},
+             {"id": "p2", "telegram_user_id": 12, "full_name": "Дилноза Ахмедова", "role": "b2b_sotuv"},
+             {"id": "p3", "telegram_user_id": 13, "full_name": "Бобур Юсупов", "role": "londry"},
+             {"id": "p4", "telegram_user_id": 14, "full_name": "Шерзод Тошев", "role": "texnik"}]
+    acts = DayActions(
+        events=[{"at": at(today, 9, 40), "event": "accepted", "code": "T-2026-12-0131", "pid": "p1"},
+                {"at": at(today, 9, 12), "event": "created", "code": "T-2026-12-0131", "pid": "p1"},
+                {"at": at(today, 11), "event": "blocked", "code": "T-2026-12-0129", "pid": "p2"},
+                {"at": at(today, 12), "event": "remind", "code": "T-2026-12-0129", "pid": "p2"}],
+        duties=[{"pid": "p1", "done": 3, "not_done": 1, "missed": 0, "useless": 0}],
+        resolved=[{"resolved_by": "Бобур Юсупов"}], complaints_new=1,
+        leads=[{"telegram_user_id": 12, "status": "sold", "n": 1}], ai_questions=[{"telegram_user_id": 13, "n": 4}],
+        messages={"sent": 37, "people": 6}, checker={"approve": 3, "reject": 1}, tasks_given=5)
+    d = process.Day(day=today, today=today, now=at(today, 16, 30), staff=staff,
+                    reports=[{"pid": "p1", "status": "submitted", "content": "Иш", "submitted_at": at(today, 15)},
+                             {"pid": "p2", "status": "asked"}],
+                    acts=acts, complaints_day={"new": 1, "resolved": 1},
+                    runs={"morning": {"start": at(today, 8, 4), "end": at(today, 8, 9), "steps": 18},
+                          "reports-ask": {"start": at(today, 16, 5), "end": None, "steps": 0}},
+                    evidence={"digest": at(today, 8, 11)})
+    check("the system's day at 16:30: done, no record, running, still ahead",
+          {r["key"]: r["state"] for r in process.schedule_view(d)},
+          {"morning": "done", "digest": "done", "reconcile": "none", "reports-ask": "running", "evening": "waiting",
+           "close": "waiting"})
+    sunday = process.Day(day=date(2026, 12, 13), today=today, now=at(today, 16, 30), staff=staff)
+    check("a past Sunday: the discrepancy report skipped (it doesn't go on Sundays), the rest without a record: none",
+          {r["key"]: r["state"] for r in process.schedule_view(sunday)},
+          {"morning": "none", "digest": "none", "reconcile": "skip", "reports-ask": "none", "evening": "none", "close": "none"})
+    people = process.people_view(d)
+    by = {p["id"]: p for p in people}
+    check("a person's steps in time order, «got a task» included, reminders not",
+          [(s["t"], s["event"]) for s in by["p1"]["steps"]] + [len(by["p2"]["steps"])],
+          [("09:12", "created"), ("09:40", "accepted"), 1])
+    check("duty cards, a complaint closed (by name), lead answers, questions to the AI",
+          (by["p1"]["duties"]["done"], by["p3"]["resolved"], by["p2"]["leads"], by["p3"]["ai"]), (3, 1, {"sold": 1}, 4))
+    check("someone with nothing that day comes last, marked idle", (people[-1]["id"], people[-1]["active"]), ("p4", False))
+    company = process.totals_view(d, people, team=False)
+    team = process.totals_view(d, people, team=True)
+    check("reports: asked, sent, waiting", (company["reports"]["asked"], company["reports"]["sent"], company["reports"]["waiting"]),
+          (2, 1, 1))
+    check("the company's totals: tasks given from the register, the bot's messages, the AI checker",
+          (company["tasks"]["given"], company["messages"], company["checker"]), (5, {"sent": 37, "people": 6},
+                                                                              {"approve": 3, "reject": 1, "unsure": 0}))
+    check("a team's totals: its own task steps; no company-wide counts", (team["tasks"]["given"], team["messages"], team["checker"]),
+          (1, None, None))
+    whole = process.assemble(d, team=True)
+    check("a team's page has no system runs", (whole["scope"], whole["schedule"]), ("team", []))
+
+    # ---- open tasks: copies of one message are one row; a task of someone out of scope isn't shown
+    task = lambda code, pid, status, due, prio, msg, text="Иш": {  # noqa: E731
+        "code": code, "task_summary": text, "status": status, "due_date": due, "priority": prio, "awaiting": None,
+        "source_message_id": msg, "director_telegram_user_id": 9, "pid": pid}
+    rows = [task("T-0140", pid, "sent", today + timedelta(days=5), 3, 4) for pid in ("p1", "p2", "p3", "p4")]
+    rows += [task("T-0129", "p2", "blocked", today - timedelta(days=2), 1, 1, "Таклиф\n   тайёрлаш"),
+             task("T-0131", "p1", "started", today, 2, 2), task("T-0150", "stranger", "sent", None, 1, 5)]
+    tv = process.tasks_view(rows, staff, today)
+    check("overdue P1 first; four copies → one row, three names + 1; a stranger's task left out",
+          ([t["code"] for t in tv["rows"]], len(tv["rows"][2]["who"]), tv["rows"][2]["more"], tv["rows"][0]["title"],
+           tv["counts"]), (["T-0129", "T-0131", "T-0140"], 3, 1, "Таклиф тайёрлаш",
+                           {"open": 3, "overdue": 1, "blocked": 1, "review": 0, "p1": 1}))
+
+    # ---- open complaints: business, branch, since when — never the customer's words or phone
+    cv = process.complaints_view([{"code": "L-0412", "place": "laundry", "branch": "yunusobod",
+                                   "created_at": at(today - timedelta(days=3), 10), "message": "Кийимим йиртилди",
+                                   "phone": "+998901234567"}], today)
+    check("a complaint: business, branch, days open", (cv[0]["code"], cv[0]["place"], cv[0]["branch"], cv[0]["days"]),
+          ("L-0412", "Londry", "Юнусобод", 3))
+    shown = json.dumps(cv, ensure_ascii=False)
+    check_true("no customer's words, no phone", "йиртилди" not in shown and "998" not in shown)
+
+    # ---- who gets it: the Director everyone's; the Garmin manager his team's and Garmin complaints only; nobody else
+    check("an employee: no work-process window", asyncio.run(process.build({"role": "b2b_sotuv"})), None)
+    seen: list = []
+    everyone = staff + [{"id": "d1", "telegram_user_id": 9, "full_name": "Директор", "role": "operatsion_direktor"}]
+
+    async def fake_staff():
+        return everyone
+
+    async def fake_reports(day, ids):
+        seen.append(("ids", sorted(ids), day))
+        return []
+
+    async def fake_actions(day):
+        return DayActions()
+
+    async def fake_complaints(day, place):
+        seen.append(("place", place))
+        return {"new": 0, "resolved": 0}, []
+
+    async def fake_open_tasks():
+        return []
+
+    async def fake_runs(day):
+        return {}, {}
+
+    patches = [(store, "list_active_employees", fake_staff), (process, "_reports", fake_reports),
+               (morning_digest, "day_actions", fake_actions), (process, "_complaints", fake_complaints),
+               (process, "_open_tasks", fake_open_tasks), (process, "_runs", fake_runs)]
+    originals = [(m, n, getattr(m, n)) for m, n, _ in patches]
+    for m, n, v in patches:
+        setattr(m, n, v)
+    try:
+        boss = asyncio.run(process.build({"role": "operatsion_direktor"}, "2026-12-10", now=at(today, 12)))
+        manager = asyncio.run(process.build({"role": "garmin_manager"}, "2026-11-01", now=at(today, 12)))
+    finally:
+        for m, n, v in originals:
+            setattr(m, n, v)
+    check("the Director: everyone but himself, the day asked, every complaint",
+          (seen[0], seen[1], boss["day"], boss["scope"]),
+          (("ids", ["p1", "p2", "p3", "p4"], date(2026, 12, 10)), ("place", None), "2026-12-10", "company"))
+    check("the Garmin manager: Garmin sellers only, Garmin complaints only; a day out of range is today",
+          (seen[2], seen[3], manager["day"], manager["scope"]),
+          (("ids", ["p1"], today), ("place", "garmin"), "2026-12-15", "team"))
+
+    # ---- the five questions: where from, how old; never summed, never projected from old data
+    now = at(today, 10)
+    feed = {"sources": [{"id": "sap", "lastOkAt": "2026-11-27T16:44:00+05:00"},
+                        {"id": "verifix", "lastOkAt": (now - timedelta(hours=2)).isoformat()}]}
+    check("a source's age: SAP stopped, Verifix fresh, an unknown one not fresh",
+          (questions.source_age(feed, "sap", now)[0], questions.source_age(feed, "verifix", now)[0],
+           questions.source_age(feed, "billz", now)), (False, True, (False, None)))
+    y = today - timedelta(days=1)
+    sales = questions.sales_answer(y, {y: 18_450_000.0}, {date(2026, 11, 27): 96_300_000.0, date(2026, 11, 28): 0.0},
+                                   False, "2026-11-27T16:44:00+05:00")
+    check("sales, SAP stopped: Billz yesterday; SAP its last day with sales, dated and marked old",
+          ([(f["label"], f["value"], f["day"], f["stale"]) for f in sales["figures"]], sales["state"]),
+          ([("billz", 18450000, "2026-12-14", False), ("sap", 96300000, "2026-11-27", True)], "stale"))
+    both = questions.sales_answer(y, {y: 1_000.0}, {y: 2_000.0}, True, None)
+    check("sales, SAP fresh: both yesterday's, side by side — no total of the two",
+          ([(f["label"], f["value"]) for f in both["figures"]], both["state"]), ([("billz", 1000), ("sap", 2000)], "ok"))
+
+    inv = lambda code, usd, late, fc=None: {  # noqa: E731
+        "snapshot_date": date(2026, 11, 27), "card_code": code, "card_name": f"Мижоз {code}", "days_overdue": late,
+        "currency": "USD", "balance_due_tiyin": usd * 100, "doc_currency": "UZS" if fc else None,
+        "doc_total_fc_tiyin": fc, "paid_fc_tiyin": 0}
+    debts = questions.debts_answer([inv("C1", 1000, 40, fc=12_800_000 * 100), inv("C2", 500, 0), inv("C1", 200, 0),
+                                    inv("C3", 3000, 10)], False, "2026-11-27T16:44:00+05:00")
+    check("debts as written on the invoices: so'm stays so'm, dollars stay dollars; overdue apart",
+          [(f["label"], f["unit"], f["value"]) for f in debts["figures"]],
+          [("open", "usd", 3700.0), ("open", "som", 12800000.0), ("overdue", "usd", 3000.0), ("overdue", "som", 12800000.0),
+           ("customers", "count", 3)])
+    check("the customers owing most (SAP's own local amount), each one's worst delay; the snapshot's date",
+          ([(r["name"], r["days"]) for r in debts["rows"]], debts["asOf"], debts["state"]),
+          ([("Мижоз C3", 10), ("Мижоз C1", 40), ("Мижоз C2", 0)], "2026-11-27", "stale"))
+    check("no open invoices: empty", questions.debts_answer([], True, None)["state"], "empty")
+
+    item = lambda code, value, age: Row(code=code, name=f"Товар {code}", whs="01", whs_name="Асосий омбор", qty=2,  # noqa: E731
+                                        value=value, last_buy=date(2025, 6, 1), days=age, sold90=0)
+    stock = questions.stock_answer([item("A", 100.0, 400), item("B", 900.0, 500)], [item("C", 50.0, 340)],
+                                   at(date(2026, 11, 27), 16, 44), False, "2026-11-27T16:44:00+05:00")
+    check("old stock: count and value, the dearest first", ([f["value"] for f in stock["figures"]],
+                                                            [r["name"] for r in stock["rows"]], stock["state"]),
+          ([2, 1000.0, 1, 50.0], ["Товар B", "Товар A"], "stale"))
+    check("no stock list read: empty", questions.stock_answer([], [], None, True, None)["state"], "empty")
+
+    reports = [{"pid": "p1", "status": "asked"}, {"pid": "p2", "status": "asked", "late_content": "Кеч"},
+               {"pid": "p3", "status": "submitted"}, {"pid": "p4", "status": "excused"}, {"pid": "gone", "status": "asked"}]
+    ppl = questions.people_answer(y, staff, [{"pid": "p3", "days": [y, y - timedelta(days=1)], "answered_at": None}],
+                                  reports, True, None)
+    check("yesterday: absent (days in a row), no report, late; an excused day and a removed person not counted",
+          ([(p["days"], p["answered"]) for p in ppl["absent"]], len(ppl["noReport"]), len(ppl["lateReport"]),
+           [f["value"] for f in ppl["figures"]]), ([(2, False)], 1, 1, [1, 1, 1, 3]))
+    blind = questions.people_answer(y, staff, [], reports, False, "2026-11-07T12:03:00+05:00")
+    check("Verifix not delivering: absent is «not known», never zero",
+          (blind["state"], blind["figures"][0]["value"], blind["since"]), ("partial", None, "2026-11-07T12:03:00+05:00"))
+
+    plans = {"month": "12.2026", "pace": 0.5, "rows": [{"direction": "Garmin", "plan": 100_000, "fact": 40_000, "share": 0.4}]}
+    fresh_plan = questions.plan_answer(plans, today, True, None)["rows"][0]
+    check("plan, SAP fresh: a month-end forecast from the pace", (fresh_plan["forecast"], fresh_plan["forecastShare"]),
+          (80000, 0.8))
+    old_plan = questions.plan_answer(plans, today, False, "2026-11-27T16:44:00+05:00")
+    check("plan, the push stopped before this month: no fact, no forecast",
+          (old_plan["noFact"], old_plan["rows"][0]["fact"], old_plan["rows"][0]["forecast"], old_plan["state"]),
+          (True, None, None, "stale"))
+    mid = questions.plan_answer(plans, today, False, "2026-12-10T09:00:00+05:00")["rows"][0]
+    check("plan, the push stopped this month: the fact so far, still no forecast", (mid["fact"], mid["forecast"]), (40000, None))
+    check("too early in the month: no forecast", questions.plan_answer({**plans, "pace": 0.05}, today, True, None)["rows"][0]["forecast"],
+          None)
+
+    calls: list[str] = []
+
+    def answer(key: str, fail: bool = False):
+        async def run(*args):
+            calls.append(key)
+            if fail:
+                raise RuntimeError("down")
+            return {"key": key, "state": "ok", "figures": [], "rows": []}
+        return run
+
+    readers = ("_sales", "_debts", "_stock", "_people", "_plan")
+    saved = {n: getattr(questions, n) for n in readers}
+    questions._cache.clear()
+    try:
+        for n in readers:
+            setattr(questions, n, answer(n[1:], fail=n == "_debts"))
+        broken = asyncio.run(questions.build(feed, now))
+        for n in readers:
+            setattr(questions, n, answer(n[1:]))
+        first = asyncio.run(questions.build(feed, now))
+        again = asyncio.run(questions.build(feed, now))
+    finally:
+        for n, v in saved.items():
+            setattr(questions, n, v)
+        questions._cache.clear()
+    check("a question whose source fails says so; the other four still answer",
+          [(i["key"], i["state"]) for i in broken["items"]],
+          [("sales", "ok"), ("debts", "error"), ("stock", "ok"), ("people", "ok"), ("plan", "ok")])
+    check_true("a whole answer is kept 10 minutes, a broken one isn't", again is first and len(calls) == 10)
+
+    # ---- the Hub: the day reaches mgmg-api only day-shaped; the page shows both sections and imports nothing of IT's
+    me_rs = (root / "dashboard" / "src" / "me.rs").read_text(encoding="utf-8")
+    check_true("the Hub passes ?day= on only when it is a plain date", "fn plain_day" in me_rs and "plain_day(d)" in me_rs)
+    web = root / "dashboard" / "web" / "src"
+    view = (web / "components" / "me" / "MeView.tsx").read_text(encoding="utf-8")
+    check_true("the window page renders the five questions and the work process, and asks for the day picked",
+               "<QuestionsView" in view and "<ProcessView" in view and "&day=" in view)
+    check_true("the new window files import nothing of the IT Hub",
+               not any(re.search(r'from "(@/lib/feed|@/lib/platforms|@/lib/strings|@/components/hub-context|\.\./ui/)',
+                                 (web / f).read_text(encoding="utf-8"))
+                       for f in ("components/me/Process.tsx", "components/me/Questions.tsx", "components/me/Parts.tsx",
+                                 "lib/work.ts")))
+
+
+def test_director_voice_1215() -> None:
+    """15.12.2026 (the owner: voice questions for the Boss): a voice message from the Director with no caption is written
+    down by the AI and goes the way his typed text goes — a task (the voice itself rides with it), a question to the
+    analyst, a clarification. He is shown what was heard first; nothing made out → the people list as before. What he
+    said is never logged — the kind and the length only."""
+    print("The Director's voice messages (15.12.2026)")
+    import asyncio
+    import uuid
+    from pathlib import Path
+
+    from integrations.common.config import settings
+    from integrations.org_bot import ops_manager, report_media, store, tone
+
+    voice = {"kind": "voice", "file_id": "f1", "mime": "audio/ogg", "size": 12_000}
+    check("a voice without a caption is heard as his words", ops_manager._voice_question(voice, ""), True)
+    check_true("with a caption the caption decides; a video note or a file too big: the old path",
+               not ops_manager._voice_question(voice, "Алишерга")
+               and not ops_manager._voice_question({**voice, "kind": "video_note"}, "")
+               and not ops_manager._voice_question({**voice, "size": report_media.MAX_AUDIO_BYTES + 1}, ""))
+    saved_flag = settings.director_voice_enabled
+    settings.director_voice_enabled = False
+    try:
+        check("DIRECTOR_VOICE_ENABLED=false: the old path", ops_manager._voice_question(voice, ""), False)
+    finally:
+        settings.director_voice_enabled = saved_flag
+    check("the message's voice is found, a photo isn't one",
+          (ops_manager._voice_of({"voice": {"file_id": "v", "file_size": 9}})["kind"],
+           ops_manager._voice_of({"photo": [{"file_id": "p"}]})), ("voice", None))
+    check("heard: «-» or nothing is nothing; spaces tidied, lines kept",
+          (report_media.heard("-"), report_media.heard("  "), report_media.heard("Алишер   эртага\n  ҳисобот  ")),
+          ("", "", "Алишер эртага\nҳисобот"))
+    check("a very long one is cut", len(report_media.heard("ж " * 4000)), report_media.HEARD_CHARS)
+    check_true("the Director's own prompt: write it down, never answer it; the report prompt untouched",
+               "Director" in report_media.DIRECTOR_LISTEN_PROMPT and "Do not answer" in report_media.DIRECTOR_LISTEN_PROMPT
+               and "daily work report" in report_media.LISTEN_PROMPT)
+    check_true("what he is shown is escaped", "&lt;b&gt;" in report_media.heard_line("<b>x</b>"))
+    check_true("the «not made out» line: polite Uzbek Cyrillic",
+               tone.is_polite(report_media.UNHEARD_TEXT) and not latin_words(report_media.UNHEARD_TEXT))
+
+    said = {"text": "Алишер эртага омборни санасин"}
+    shown: list = []
+    routed: list = []
+    picked: list = []
+    replied: list = []
+    logged: list = []
+
+    async def fake_text(v, run_id):
+        if said["text"] is None:
+            raise RuntimeError("download failed")
+        return said["text"]
+
+    async def fake_answer_reply(tg, run_id, text, reply_to, keyboard=None):
+        shown.append((text, reply_to))
+
+    async def fake_task(director, text, source, run_id, voice=False):
+        routed.append((text, source, voice))
+
+    async def fake_target(director, source, caption, run_id):
+        picked.append(source)
+
+    async def fake_reply(tg, run_id, text, keyboard=None):
+        replied.append(text)
+
+    async def fake_log(**kw):
+        logged.append(kw)
+
+    patches = [(ops_manager, "_voice_text", fake_text), (ops_manager, "_answer_reply", fake_answer_reply),
+               (ops_manager, "_dispatch_director_task", fake_task), (ops_manager, "_ask_media_target", fake_target),
+               (ops_manager, "_reply", fake_reply), (ops_manager, "log_action", fake_log)]
+    originals = [(m, n, getattr(m, n)) for m, n, _ in patches]
+    for m, n, v in patches:
+        setattr(m, n, v)
+    try:
+        asyncio.run(ops_manager._dispatch_director_media(9, 55, "", uuid.uuid4(), None, voice))
+        heard_ok = (list(shown), list(routed), list(picked))
+        said["text"] = "-"
+        asyncio.run(ops_manager._dispatch_director_media(9, 56, "", uuid.uuid4(), None, voice))
+        said["text"] = None
+        asyncio.run(ops_manager._dispatch_director_media(9, 57, "", uuid.uuid4(), None, voice))
+    finally:
+        for m, n, v in originals:
+            setattr(m, n, v)
+    check("heard: shown under his voice message, then routed as his words, marked as a voice",
+          (heard_ok[0][0][1], heard_ok[1], heard_ok[2]), (55, [("Алишер эртага омборни санасин", 55, True)], []))
+    check_true("he sees what was heard", "омборни санасин" in heard_ok[0][0][0])
+    check("nothing made out, or the download failed: he is told, the people list takes the voice",
+          (replied, picked, len(routed)), ([report_media.UNHEARD_TEXT] * 2, [56, 57], 1))
+    voice_logs = [kw for kw in logged if kw.get("action") == "director_voice"]
+    check_true("logged: kind and length only — never what he said",
+               [kw["payload"] for kw in voice_logs] == [{"kind": "voice", "chars": 29}, {"kind": "voice", "chars": 0},
+                                                         {"kind": "voice", "chars": 0}]
+               and "омбор" not in repr(logged))
+
+    # ---- a task made from his voice carries the voice; a typed one doesn't
+    class FakeAI:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def complete_json(self, system, user):
+            return {"target_type": "employee", "target_role": "garmin_sotuv", "target_employee": "E1",
+                    "task_summary": "Омборни санаш", "due_date": None}
+
+    async def fake_roster():
+        return ["E1 = Алишер Каримов (garmin_sotuv)"], {"E1": {"id": "e1", "role": "garmin_sotuv", "full_name": "Алишер Каримов"}}
+
+    proposed: list = []
+
+    async def fake_propose(*args, **kwargs):
+        proposed.append(kwargs)
+
+    async def nothing(*args, **kwargs):
+        return None
+
+    async def no_history(*args, **kwargs):
+        return []
+
+    patches = [(ops_manager, "OpenRouterClient", FakeAI), (ops_manager, "_roster", fake_roster),
+               (ops_manager, "_propose_task", fake_propose), (store, "log_conversation_turn", nothing),
+               (store, "recent_conversation", no_history)]
+    originals = [(m, n, getattr(m, n)) for m, n, _ in patches]
+    for m, n, v in patches:
+        setattr(m, n, v)
+    try:
+        asyncio.run(ops_manager._dispatch_director_task(9, "Алишер эртага омборни санасин", 55, uuid.uuid4(), voice=True))
+        asyncio.run(ops_manager._dispatch_director_task(9, "Алишер эртага омборни санасин", 58, uuid.uuid4()))
+    finally:
+        for m, n, v in originals:
+            setattr(m, n, v)
+    check("a task from his voice carries the voice; a typed task doesn't", [kw.get("has_media") for kw in proposed],
+          [True, False])
+    src = (Path(__file__).resolve().parent.parent / "integrations" / "org_bot" / "ops_manager.py").read_text(encoding="utf-8")
+    check_true("the Director's messages hand the voice to the media path",
+               "cheques.image_of(message), _voice_of(message))" in src)
+
+
+def test_sap_catch_up_1215() -> None:
+    """15.12.2026: the SAP push stopped on 27.11 (the scheduled task was gone from the gateway PC). Once it is back, one
+    run by hand with -CatchUpDays N (at most 92 — the gateway's own limit) sends more days of invoices; mgmg-api keeps a
+    sales-lines push that reaches further back than the regular two weeks in plan facts at once — the next regular push
+    replaces it within half an hour, possibly before the hourly collect."""
+    print("SAP push catch-up (15.12.2026)")
+    from datetime import date, timedelta
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+    from pydantic import SecretStr
+
+    from integrations.api import app as api_app
+    from integrations.common.config import settings
+    from integrations.common.timeutil import today_local
+    from integrations.org_bot import plan_facts
+    from integrations.sap import push_handler
+
+    root = Path(__file__).resolve().parent.parent
+    day = date(2026, 12, 20)
+    check("two weeks back (the regular run) is not a catch-up",
+          plan_facts.reaches_back([{"DocDate": "2026-12-06T00:00:00Z"}, {"DocDate": "2026-12-19"}], day), False)
+    check("further back is", plan_facts.reaches_back([{"DocDate": "2026-12-19"}, {"DocDate": "2026-11-28"}], day), True)
+    check("no dates or no rows: not one", (plan_facts.reaches_back([{}, "x", None], day), plan_facts.reaches_back([], day)),
+          (False, False))
+
+    collected: list = []
+
+    async def fake_full(dataset, payload, run_id):
+        return {"ok": True, "written": len(payload.get("rows") or []), "skipped": 0}
+
+    async def fake_collect(force=False):
+        collected.append(force)
+        return 0
+
+    saved = (settings.sap_push_webhook_secret, push_handler.handle_full_push, plan_facts.collect)
+    settings.sap_push_webhook_secret = SecretStr("pushkey-selfcheck")
+    push_handler.handle_full_push, plan_facts.collect = fake_full, fake_collect
+    try:
+        client = TestClient(api_app.app)
+        old = {"rows": [{"DocDate": (today_local() - timedelta(days=40)).isoformat()}]}
+        recent = {"rows": [{"DocDate": (today_local() - timedelta(days=2)).isoformat()}]}
+        client.post("/webhooks/sap-data/sales_lines/pushkey-selfcheck", json=recent)
+        after_regular = list(collected)
+        client.post("/webhooks/sap-data/sales/pushkey-selfcheck", json=old)
+        after_headers = list(collected)
+        answer = client.post("/webhooks/sap-data/sales_lines/pushkey-selfcheck", json=old).json()
+        client.post("/webhooks/sap-data/sales_lines/wrong", json=old)
+    finally:
+        settings.sap_push_webhook_secret, push_handler.handle_full_push, plan_facts.collect = saved
+    check("a regular push: plan facts wait for the hourly collect", after_regular, [])
+    check("the headers (sent first) don't start it", after_headers, [])
+    check("a catch-up's lines: kept at once, the push answered as before; a wrong secret starts nothing",
+          (collected, answer["ok"]), ([True], True))
+
+    ps = (root / "scripts" / "sap-gateway-push" / "push-ar-aging.ps1").read_text(encoding="utf-8")
+    gateway = (root / "sap-gateway" / "src" / "sales-by-date.js").read_text(encoding="utf-8")
+    check_true("-CatchUpDays stops where the gateway does (92 days)",
+               "[ValidateRange(0, 92)][int]$CatchUpDays = 0" in ps and "const MAX_DAYS = 92;" in gateway)
+    check_true("a catch-up asks for up to 50 000 lines (the gateway's own cap) and says when it filled them",
+               "$SalesLimit = 50000" in ps and "-Limit $SalesLimit" in ps and "parsedLimit > 50000" in gateway)
+    check_true("the regular run is unchanged: two weeks", "$SalesDays = 14\n" in ps)
+    readme = (root / "scripts" / "sap-gateway-push" / "README.md").read_text(encoding="utf-8")
+    check_true("the push README tells how to catch up", "-CatchUpDays 45" in readme)
+
 
 def main() -> int:
     """Run every check.
@@ -16934,6 +17435,9 @@ def main() -> int:
         test_dashboard_hub_1211,
         test_hub_feed_1212,
         test_hub_windows_1214,
+        test_hub_process_1215,
+        test_director_voice_1215,
+        test_sap_catch_up_1215,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

@@ -6,6 +6,10 @@ self     every active employee: their own day — PULSE's daily score and its th
 team     a manager (report_calendar.TEAM_OF — today the Garmin manager): PULSE's board for his team.
 company  the Director: PULSE's board for everyone (index, six tickers, people, businesses).
 systems  the Director: the system's own state and what it did this month (/hub/feed — counts and times).
+questions  the Director: the five questions a vendor's deck asked, answered from our data (questions.py, 15.12).
+process  the Director everyone's, a manager his team's: one day of work — reports in full, task steps, duty cards,
+         complaints, leads, explanations, the system's scheduled runs, the open tasks (process.py, 15.12); ``day``
+         picks one of the last 14 days.
 A window the role doesn't have is never built: it is absent from the answer, not hidden on the page.
 """
 
@@ -35,9 +39,9 @@ def windows_of(employee: dict[str, Any]) -> list[str]:
 
     role = employee.get("role")
     if role == DIRECTOR_ROLE:
-        return ["company", "systems", "self"]
+        return ["questions", "process", "company", "systems", "self"]
     if role in TEAM_OF:
-        return ["team", "self"]
+        return ["process", "team", "self"]
     return ["self"]
 
 
@@ -205,10 +209,10 @@ def stale_tickers(feed: dict[str, Any] | None, now: datetime) -> dict[str, dict[
 
 
 async def build(employee: dict[str, Any], days: int = 30, asked_lang: str | None = None,
-                now: datetime | None = None) -> dict[str, Any]:
+                now: datetime | None = None, asked_day: str | None = None) -> dict[str, Any]:
     """The whole answer for one person. A window that fails is left out and named in ``problems``."""
     from integrations.api import hub_feed
-    from integrations.hub import insights
+    from integrations.hub import insights, process, questions
     from integrations.org_bot import names
     from integrations.org_bot.report_calendar import TEAM_OF
     from integrations.org_bot.roles import ROLE_LABELS
@@ -243,6 +247,12 @@ async def build(employee: dict[str, Any], days: int = 30, asked_lang: str | None
         async def systems() -> dict[str, Any]:
             return systems_view(await hub_feed.cached(), now)
         jobs.append(part("systems", systems()))
+    if "questions" in shown:
+        async def five() -> dict[str, Any]:
+            return await questions.build(await hub_feed.cached(), now)
+        jobs.append(part("questions", five()))
+    if "process" in shown:
+        jobs.append(part("process", process.build(employee, asked_day, now)))
     await asyncio.gather(*jobs)
     if out.get("company") or out.get("team"):
         try:

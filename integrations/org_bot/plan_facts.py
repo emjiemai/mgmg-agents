@@ -104,6 +104,14 @@ def gone_documents(kept: list[dict[str, Any]], pushed: set[tuple[str, str]], sta
     return sorted(gone)
 
 
+def reaches_back(rows: list[Any], today: date) -> bool:
+    """A sales-lines push dated further back than the regular two weeks — a catch-up (push-ar-aging.ps1 -CatchUpDays,
+    2026-12-15) or an old-dated invoice entered now. Kept at once: the next regular push replaces it within half an
+    hour, possibly before the hourly collect runs, and the days only it carries would never reach ``sales_facts``."""
+    edge = (today - timedelta(days=PUSH_WINDOW_SAFE_DAYS + 1)).isoformat()
+    return any(str(r.get("DocDate"))[:10] < edge for r in rows if isinstance(r, dict) and r.get("DocDate"))
+
+
 COLLECT_EVERY = 600.0  # seconds: PULSE refreshes every 5 minutes and /reja may be tapped — the 0.1-CPU database
 _last_collect = -COLLECT_EVERY
 

@@ -10,8 +10,8 @@ what a window holds is decided by mgmg-api from the person's role on every read.
 
 | Role | Windows (in this order) |
 |---|---|
-| Director (`operatsion_direktor`) | **Company** (PULSE's board for everyone: index, six tickers, people ranked, businesses), **System** (what the system did this month, each data source in one word), **My day** |
-| Garmin manager (and any role in `report_calendar.TEAM_OF`) | **My team** (PULSE's board for his team only), **My day** |
+| Director (`operatsion_direktor`) | **Five questions** (15.12), **Work process** (everyone's day, 15.12), **Company** (PULSE's board for everyone: index, six tickers, people ranked, businesses), **System** (what the system did this month, each data source in one word), **My day** |
+| Garmin manager (and any role in `report_calendar.TEAM_OF`) | **Work process** (his team's day, Garmin complaints only, 15.12), **My team** (PULSE's board for his team only), **My day** |
 | Everyone else | **My day** only: today's report (state and window), own open tasks (codes, deadlines, P1), this month (reports sent / missed, tasks done / on time), own daily score line with its three parts, today's own timeline |
 
 Each window starts with **«Бугун муҳим»** (what matters today, up to 6 notes, urgent first). IT's own Hub page gets
@@ -27,7 +27,7 @@ the same kind of notes about the system (**«AI маслаҳати: нимани
    digest goes into `hub_links_used` (a second use is refused; rows older than 2 days are cleared); the person must
    be active. The answer is a **12-hour session** token (kind `hub-session`), kept by the Hub in an HttpOnly, Secure,
    SameSite=Lax cookie `hub_me`; the browser goes to `/{the person's language}/me`.
-3. The page asks the Hub's `GET /api/me?days=7|30|90&lang=uz|en|ru`; the Hub asks mgmg-api **`GET /hub/me`** with the
+3. The page asks the Hub's `GET /api/me?days=7|30|90&lang=uz|en|ru[&day=YYYY-MM-DD]`; the Hub asks mgmg-api **`GET /hub/me`** with the
    session (`X-Hub-Session`). mgmg-api checks the person is still active **on every read** (removed = 403, the cookie
    is cleared) and builds the windows (`integrations/hub/windows.py`). Polled every 2 minutes while visible.
 4. **Чиқиш** clears the cookie (`POST /api/me/logout`). A used or old link while the person still has a session simply
@@ -38,6 +38,46 @@ import nothing of the IT Hub (selfcheck checks), so they carry no platform catal
 (found from the built pages at start, `me::window_files`) — every other script stays behind the sign-in. Logged: `hub_link` (link sent),
 `window_entered` (session made), `window_viewed` (at most once per 30 minutes per person) — `target_ref` = employee id,
 nothing of the content. The Hub's service sleeps on the free plan, so sending a link also pings the Hub's `/api/health` to wake it.
+
+## «Бешта савол» — the five questions (2026-12-15, Director only)
+
+The five a vendor's deck put on its slide 3 («Yagona boshqaruv tizimi», 14.12), answered from our own data
+(`integrations/hub/questions.py`). Every number says **where it comes from and which day it is**; the same readers as
+PULSE, `/reja`, `/eski` and the morning package, so they agree:
+
+| Question | Answer |
+|---|---|
+| Кеча қанча сотдик? | yesterday's Billz cheques (shops, live) and SAP invoices **side by side — never added up** (a shop's cheque is entered into SAP too). SAP stopped (no delivery for 24 h): its **last day with sales**, dated and marked old |
+| Ким қанча қарздор? | the open invoices (SAP's AR snapshot): total and overdue **as written on the invoices** (so'm stays so'm), customers count, the five owing most (ranked by SAP's own local amount), each one's worst delay, the snapshot's date |
+| Омборда нима қотиб қолди? | goods a year+ since their last purchase and those within a month of it (`old_stock.py`): count, value ($), the five dearest with warehouse, pieces, days, sold in 90 days |
+| Ким ишга келмади? | yesterday: who was asked «why absent» (Verifix, «free schedule» and excused days already out), who sent no report, whose came late. Verifix not delivering: absent = «not known», never 0 |
+| Режа бажариладими? | the month's plans against SAP (`plan_facts.py`). A month-end **forecast only while SAP is fresh** and a tenth of the month is gone; the push stopped before the month began → no fact at all, said plainly |
+
+A question whose source fails shows «not read now» (`state: error`), the others still answer. Kept 10 minutes (only a
+whole answer). Each card ends with the words to ask the bot for more («кечаги сотувни сотувчилар бўйича кўрсат» …).
+
+## «Иш жараёни» — the work process (2026-12-15)
+
+The owner (15.12): «export all the working process to /sahifa». One day of work as the bot recorded it
+(`integrations/hub/process.py`) — the same reading as the Boss's morning package (`morning_digest.day_actions`), so the
+page and Telegram never disagree. **A day switch: today and the 13 days before** (`?day=YYYY-MM-DD`; the Hub passes it
+on only when it is a plain date, mgmg-api only when it is one of those 14 days — anything else is today).
+
+- **Totals:** reports (sent / asked, waiting, late, missing, built from chat), tasks (given, accepted, done, blocked,
+  returned, deadline asks), daily duty cards, complaints (new, resolved, open now), lead answers, explanations,
+  questions to the work AI; the Director also the AI checker's decisions and the bot's messages (company-wide counts —
+  never on a team's page).
+- **The system's day** (Director only): 08:00 morning job (with its steps), the Boss's package, 09:00 SAP ↔ 1C ↔ Billz
+  (skipped on Sundays), 16:00 report ask, 17:00 reminder, 22:00 reports closed — done (when), running, still ahead, or
+  no record (`job_runs`, `agent_actions`, `reconcile_runs`).
+- **Who did what:** each person — the report **in full** (time; late and the manager's decision; «built from chat»;
+  files counted), task steps with times (got, started, blocked, said done, closed, returned, deadline asked), duty
+  cards, complaints closed, lead answers, explanation, questions to the AI. People with nothing that day on one line.
+- **Open tasks now:** copies of one message are one row (three names + N), overdue and P1 first, 15 shown then «all».
+- **Open complaints now:** business, branch, since when — **never the customer's words or phone**.
+
+Who: the Director everyone (himself excluded); a manager his team (`TEAM_OF`) and his business's complaints — the same
+rule as reading someone's report through the analyst. Nobody else gets this window.
 
 ## «What matters today»: rules write every number, the AI only advises
 
@@ -82,10 +122,12 @@ day. The IT notes ride in `GET /hub/feed` as `insights` (all three languages at 
 
 ## Code and checks
 
-mgmg-api: `integrations/hub/` (`access.py`, `windows.py`, `insights.py`), `integrations/api/hub_windows.py` (routes),
+mgmg-api: `integrations/hub/` (`access.py`, `windows.py`, `insights.py`, `questions.py`, `process.py`),
+`integrations/api/hub_windows.py` (routes),
 `integrations/api/hub_feed.py` (`insights` in the feed), `ops_manager._send_hub_link`, `menus.EMPLOYEE`, `screens`
 (`window`), `database/schema.sql` (`hub_links_used`, a technical table). The Hub: `dashboard/src/me.rs` (`/enter`,
 `/api/me`, `/api/me/logout`, the open paths), `dashboard/web/src/app/[lang]/me/`, `components/me/`, `lib/me.ts`; the IT
-pages moved into the route group `(hub)` so the window has its own bare layout. Tests: selfcheck
-`test_hub_windows_1214`; the Hub's `cargo test` (`a_bot_link_opens_the_persons_own_window_once`,
-`a_wrong_hub_key_is_unavailable_not_expired`) and `web/tests/me.test.ts`.
+pages moved into the route group `(hub)` so the window has its own bare layout; `components/me/Questions.tsx`,
+`Process.tsx`, `Parts.tsx`, `lib/work.ts` (15.12). Tests: selfcheck `test_hub_windows_1214`, `test_hub_process_1215`;
+the Hub's `cargo test` (`a_bot_link_opens_the_persons_own_window_once`, `a_wrong_hub_key_is_unavailable_not_expired`
+— now also the `day` parameter) and `web/tests/me.test.ts`, `web/tests/work.test.ts`.

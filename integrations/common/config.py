@@ -253,6 +253,10 @@ class Settings(BaseSettings):
     company_mission: str = ""
     cheque_reader_enabled: bool = True
     cheque_recipient_roles: str = "buxgalteriya"
+    # The Director's voice messages (2026-12-15, the owner's «voice questions for the Boss»): a voice / audio with no
+    # caption is written down by the AI and routed like his typed text (a task — the voice rides with it —, a question
+    # to the analyst, a clarification); he is shown what was heard. Off = the people list as before.
+    director_voice_enabled: bool = True
 
     # --- Lead Agent on/off ---
     # Off unless explicitly turned on: every run spends SerpAPI, Tavily and

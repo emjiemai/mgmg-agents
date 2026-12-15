@@ -137,7 +137,12 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   mgmg-api `POST /hub/session` (12 h, `hub_links_used`) → `/uz/me`; `GET /hub/me` builds the windows by role on every
   read (`integrations/hub/windows.py`): everyone «Бугун муҳим» + own day; the Director + Company (PULSE board) + System;
   the Garmin manager + his team. **Rules write every number; the AI only orders and advises** (`insights.py`: facts
-  without names/amounts, each advice line checked — no own numbers, Cyrillic, polite). IT's Today page: the same kind
+  without names/amounts, each advice line checked — no own numbers, Cyrillic, polite). **15.12 («export all the working
+  process to /sahifa»):** the Director's window opens with «Бешта савол» (`questions.py`: sales Billz | SAP never summed,
+  debts as written, old stock, absent / no report, plan — each number with source and day; a stopped source is dated,
+  never projected) and «Иш жараёни» (`process.py`: one day — any of the last 14, `?day=` — reports in full, task
+  steps, duty cards, complaints, leads, explanations, the scheduled runs, open tasks / complaints without the customer's
+  words or phone); the Garmin manager gets his team's process. Hub 1.4.0. IT's Today page: the same kind
   of notes, technical only (`insights` in `/hub/feed`). The window's pages import nothing of the IT Hub (no catalog). The company Render account is NOT reachable through the Render connector here
   (that one sees only the owner's personal workspace) — check deploys through the public URL.
 - **Local DB copy on the IT computer** (2026-10-30, `scripts/db-mirror/`): `mgmg_mirror`, systemd user timer every
@@ -223,6 +228,10 @@ A2, A3, A4, B1, B2, B4, E1, F2 — the Lead Agent, resumed 2026-09-30). Goal:
   costs `REPORT_MISS_PENALTY` (1) KPI points and the person is told (`report_close.py`, from 16.10); one follow-up
   question max for vague reports; a question during the report window gets
   "ҳисоботми ёки савол?".
+- **The Director's voice messages** (2026-12-15, spec 05): a captionless voice / audio from him is written down by the
+  AI (`report_media.DIRECTOR_LISTEN_PROMPT`) and routed like his typed text — task (the voice rides with it), analyst,
+  clarification; he sees «🎙 Эшитдим: …» first; nothing made out → the people list. Logs: kind + length only.
+  `DIRECTOR_VOICE_ENABLED`.
 - **Cheque photos → accounting** (2026-10-14, `integrations/org_bot/cheques.py`, spec 23): the AI reads a
   photo **the Director** sends (the one exception to "the AI never reads files" — employees' files stay
   unread). A cheque with all eight details (фискал белги, ФМ рақами, чек рақами, сана, RRN, сумма, товар,
@@ -349,7 +358,7 @@ A2, A3, A4, B1, B2, B4, E1, F2 — the Lead Agent, resumed 2026-09-30). Goal:
   on a server in Uzbekistan + masking before AI — **not met today**; AmoCRM; who gets PULSE; n8n or
   this service; Microsoft 365). Three businesses: GARMIN, PRIMUS (B2B equipment), LONDRY
   (self-service laundries, tokens/cash). All links: `docs/links.md`.
-- SAP: push every 30 min as Windows task "MGMG SAP push" (`install-task.ps1`). **27.11:** settings in `push-settings.ps1` beside the script (git-ignored); gateway PC updated the same day — history tools arrive (`stock_moves` filled), sales carry `SlpName` / `UserName`; one task serves both backends (OMAI and AIPRO read mgmg-db). **⚠ No push since 27.11 16:44: the task «MGMG SAP push» is gone from the gateway PC — reinstall with `install-task.ps1` (PowerShell as administrator), then check `Get-ScheduledTaskInfo`.** **Blocked (04.12): the gateway PC's Remote Desktop admin password was changed —
+- SAP: push every 30 min as Windows task "MGMG SAP push" (`install-task.ps1`). **27.11:** settings in `push-settings.ps1` beside the script (git-ignored); gateway PC updated the same day — history tools arrive (`stock_moves` filled), sales carry `SlpName` / `UserName`; one task serves both backends (OMAI and AIPRO read mgmg-db). **⚠ No push since 27.11 16:44: the task «MGMG SAP push» is gone from the gateway PC — reinstall with `install-task.ps1` (PowerShell as administrator), then check `Get-ScheduledTaskInfo`; then once by hand `push-ar-aging.ps1 -CatchUpDays 45` (≤ 92, 15.12) so December's plan facts get the days in between.** **Blocked (04.12): the gateway PC's Remote Desktop admin password was changed —
   waiting for admin access from the Boss; until then the brief's SAP part, the reconcile report, the Billz → SAP check,
   OMAI and AIPRO all run on 27.11 data.** `check-push.ps1` (01.12) = read-only check of the task, its runs, the gateway's session. The missing columns
   (so'm totals, `SlpName`, `CreateDate`/`CreateTS`, `ObjType`, `CodeBars`, credit notes, entered-late

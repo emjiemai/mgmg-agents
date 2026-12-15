@@ -37,6 +37,9 @@ import {
 } from "@/lib/me";
 import { formatCount, formatLongDate, tashkentMinutes } from "@/lib/time";
 import { LineChart, Spark } from "./LineChart";
+import { Codes, Dot, LEVEL_COLOR, LEVEL_TEXT, Panel, Section } from "./Parts";
+import { ProcessView } from "./Process";
+import { QuestionsView } from "./Questions";
 import { cx } from "./util";
 
 const POLL_MS = 120_000;
@@ -45,8 +48,6 @@ const AI_RETRY_MS = 15_000;
 const PEOPLE_SHOWN = 8;
 const TASKS_SHOWN = 12;
 
-const LEVEL_COLOR: Record<Level, string> = { high: "var(--red)", medium: "var(--orange)", good: "var(--green)", low: "var(--gray)" };
-const LEVEL_TEXT: Record<Level, string> = { high: "text-red-text", medium: "text-orange-text", good: "text-green-text", low: "text-label-2" };
 const REPORT_LEVEL: Record<ReportState, Level> = {
   sent: "good",
   open: "medium",
@@ -58,31 +59,14 @@ const REPORT_LEVEL: Record<ReportState, Level> = {
 };
 const SOURCE_LEVEL: Record<SourceWord, Level> = { fresh: "good", late: "medium", stopped: "high", never: "high", quiet: "low", off: "low" };
 
-const TASK_CODE = /(T-\d{4}-\d{2}-\d{4})/;
-
-/** A text with its task codes (T-2026-12-0127) kept on one line — a phone would break them at the hyphens. */
-function Codes({ text }: { text: string }) {
-  return (
-    <>
-      {text.split(TASK_CODE).map((part, i) =>
-        i % 2 === 1 ? (
-          <span key={i} className="whitespace-nowrap">
-            {part}
-          </span>
-        ) : (
-          part
-        ),
-      )}
-    </>
-  );
-}
-
 export function MeView({ lang }: { lang: Lang }) {
   const t = useCallback((text: L) => text[lang], [lang]);
   const [data, setData] = useState<MeWindow | null>(null);
   const [error, setError] = useState<MeError | null>(null);
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState<Range>(30);
+  // the work process's day (2026-12-15): null = today; the server keeps it to the last 14 days
+  const [day, setDay] = useState<string | null>(null);
   const inflight = useRef<AbortController | null>(null);
   const retried = useRef(false);
 
@@ -95,7 +79,8 @@ export function MeView({ lang }: { lang: Lang }) {
       inflight.current = controller;
       setLoading(true);
       try {
-        const response = await fetch(`/api/me?days=${range}&lang=${lang}`, { cache: "no-store", signal: controller.signal });
+        const dayPart = day ? `&day=${encodeURIComponent(day)}` : "";
+        const response = await fetch(`/api/me?days=${range}&lang=${lang}${dayPart}`, { cache: "no-store", signal: controller.signal });
         const body: unknown = await response.json().catch(() => null);
         if (response.ok && body && typeof body === "object") {
           setData(body as MeWindow);
@@ -111,7 +96,7 @@ export function MeView({ lang }: { lang: Lang }) {
         if (inflight.current === controller) setLoading(false);
       }
     },
-    [lang],
+    [lang, day],
   );
 
   // read the window (a link's own error, /uz/me?e=expired, only if there's no session), then a quiet poll
@@ -157,7 +142,16 @@ export function MeView({ lang }: { lang: Lang }) {
         ) : !hasData ? (
           <Loading t={t} />
         ) : (
-          <Window data={data} lang={lang} t={t} days={days} setDays={setDays} loading={loading} stale={error === "unavailable"} />
+          <Window
+            data={data}
+            lang={lang}
+            t={t}
+            days={days}
+            setDays={setDays}
+            setDay={(next) => setDay(next === data.process?.today ? null : next)}
+            loading={loading}
+            stale={error === "unavailable"}
+          />
         )}
       </main>
     </div>
@@ -231,28 +225,6 @@ function ErrorPanel({ error, t, onRetry }: { error: MeError; t: (x: L) => string
   );
 }
 
-function Section({ title, aside, children, id }: { title: string; aside?: ReactNode; children: ReactNode; id?: string }) {
-  return (
-    <section id={id} aria-labelledby={id ? `${id}-title` : undefined} className="mt-8 scroll-mt-16">
-      <div className="mb-2 flex items-end justify-between gap-3 px-1">
-        <h2 id={id ? `${id}-title` : undefined} className="text-title-3 text-label">
-          {title}
-        </h2>
-        {aside}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Panel({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx("rounded-card bg-surface p-4 shadow-1", className)}>{children}</div>;
-}
-
-function Dot({ level }: { level: Level }) {
-  return <span aria-hidden className="mt-[7px] inline-block size-2 shrink-0 rounded-full" style={{ background: LEVEL_COLOR[level] }} />;
-}
-
 /* ------------------------------------------------------------------ the window */
 
 function Window({
@@ -261,6 +233,7 @@ function Window({
   t,
   days,
   setDays,
+  setDay,
   loading,
   stale,
 }: {
@@ -269,6 +242,7 @@ function Window({
   t: (x: L) => string;
   days: Range;
   setDays: (d: Range) => void;
+  setDay: (day: string) => void;
   loading: boolean;
   stale: boolean;
 }) {
@@ -315,6 +289,9 @@ function Window({
       {data.insights && data.insights.notes.length > 0 && <Important insights={data.insights} t={t} />}
 
       {data.windows.map((name) => {
+        if (name === "questions" && data.questions) return <QuestionsView key={name} questions={data.questions} lang={lang} t={t} />;
+        if (name === "process" && data.process)
+          return <ProcessView key={name} process={data.process} lang={lang} t={t} onDay={setDay} loading={loading} />;
         if (name === "company" && data.company)
           return <BoardView key={name} id="company" title={t(M.company)} board={data.company} lang={lang} t={t} aside={range} />;
         if (name === "team" && data.team)
