@@ -131,3 +131,6 @@ pages moved into the route group `(hub)` so the window has its own bare layout; 
 `Process.tsx`, `Parts.tsx`, `lib/work.ts` (15.12). Tests: selfcheck `test_hub_windows_1214`, `test_hub_process_1215`;
 the Hub's `cargo test` (`a_bot_link_opens_the_persons_own_window_once`, `a_wrong_hub_key_is_unavailable_not_expired`
 — now also the `day` parameter) and `web/tests/me.test.ts`, `web/tests/work.test.ts`.
+
+**2026-12-16 — Hub 1.4.1.** Every figure label of the five questions (`questions.py`: `oldValue`, `soonValue`, `asked` were
+missing) has its words in `lib/work.ts` `FIGURE_WORDS`; selfcheck `test_hub_figure_words_1216` compares the two.

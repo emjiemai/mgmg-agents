@@ -17349,6 +17349,23 @@ def test_sap_catch_up_1215() -> None:
     check_true("the push README tells how to catch up", "-CatchUpDays 45" in readme)
 
 
+def test_hub_figure_words_1216() -> None:
+    """16.12.2026: the Director's stock question showed «oldValue» / «soonValue» as its labels — every figure label the
+    five questions send (integrations/hub/questions.py) must have its words in the Hub page (FIGURE_WORDS)."""
+    print("Hub: every figure label has its words (16.12.2026)")
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    sent = set(re.findall(r'"label": "([A-Za-z]+)"', (root / "integrations" / "hub" / "questions.py").read_text(encoding="utf-8")))
+    work = (root / "dashboard" / "web" / "src" / "lib" / "work.ts").read_text(encoding="utf-8")
+    block = work[work.index("export const FIGURE_WORDS"):]
+    block = block[:block.index("};")]
+    known = set(re.findall(r"^\s*([A-Za-z]+): \{ uz:", block, flags=re.M))
+    check("labels sent without words", sorted(sent - known), [])
+    check_true("...the stock value ones among them", {"oldValue", "soonValue", "asked"} <= known)
+
+
 def test_sap_no_admin_1215() -> None:
     """15.12.2026: the gateway PC's administrator password was changed, and nothing answered on localhost:3000 on MGM2
     (the owner: «can we try to run zip file from MGM2»). One zip (scripts/sap-gateway-push/no-admin/make_bundle.py)
@@ -17593,6 +17610,7 @@ def main() -> int:
         test_director_voice_1215,
         test_sap_catch_up_1215,
         test_sap_no_admin_1215,
+        test_hub_figure_words_1216,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

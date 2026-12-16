@@ -142,7 +142,7 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   debts as written, old stock, absent / no report, plan — each number with source and day; a stopped source is dated,
   never projected) and «Иш жараёни» (`process.py`: one day — any of the last 14, `?day=` — reports in full, task
   steps, duty cards, complaints, leads, explanations, the scheduled runs, open tasks / complaints without the customer's
-  words or phone); the Garmin manager gets his team's process. Hub 1.4.0. IT's Today page: the same kind
+  words or phone); the Garmin manager gets his team's process. Hub 1.4.1 (16.12: stock labels). IT's Today page: the same kind
   of notes, technical only (`insights` in `/hub/feed`). The window's pages import nothing of the IT Hub (no catalog). The company Render account is NOT reachable through the Render connector here
   (that one sees only the owner's personal workspace) — check deploys through the public URL.
 - **Local DB copy on the IT computer** (2026-10-30, `scripts/db-mirror/`): `mgmg_mirror`, systemd user timer every
@@ -359,8 +359,12 @@ A2, A3, A4, B1, B2, B4, E1, F2 — the Lead Agent, resumed 2026-09-30). Goal:
   this service; Microsoft 365). Three businesses: GARMIN, PRIMUS (B2B equipment), LONDRY
   (self-service laundries, tokens/cash). All links: `docs/links.md`.
 - SAP: push every 30 min as Windows task "MGMG SAP push" (`install-task.ps1`). **27.11:** settings in `push-settings.ps1` beside the script (git-ignored); gateway PC updated the same day — history tools arrive (`stock_moves` filled), sales carry `SlpName` / `UserName`; one task serves both backends (OMAI and AIPRO read mgmg-db). **⚠ No push since 27.11 16:44: the task «MGMG SAP push» is gone from the gateway PC — reinstall with `install-task.ps1` (PowerShell as administrator), then check `Get-ScheduledTaskInfo`; then once by hand `push-ar-aging.ps1 -CatchUpDays 45` (≤ 92, 15.12) so December's plan facts get the days in between.** **No admin (15.12):** `scripts/sap-gateway-push/no-admin/make_bundle.py` → `mgmg-sap.zip` runs the gateway + push as a normal user (`setup.ps1` → `run.ps1 -CatchUpDays 45` → `schedule.ps1`, a per-user task; needs the HANA read-only user's values if no gateway `.env` is on that PC). On MGM2 nothing answered on `localhost:3000` (15.12). **Blocked (04.12): the gateway PC's Remote Desktop admin password was changed —
-  waiting for admin access from the Boss; until then the brief's SAP part, the reconcile report, the Billz → SAP check,
-  OMAI and AIPRO all run on 27.11 data.** `check-push.ps1` (01.12) = read-only check of the task, its runs, the gateway's session. The missing columns
+  waiting for admin access from the Boss.** **16.12 (the owner): all SAP data deleted from mgmg-db** (`sap_gateway_snapshots`,
+  `ar_aging_snapshots`, `stock_history`, `stock_moves`, `sales_facts`, `billz_sap_checks` — 53 226 rows; «we can recover
+  it with the SAP push») — until a push runs again the brief's SAP part, debts, the reconcile report, the Billz → SAP
+  check, plan facts, OMAI and AIPRO have **no** SAP data; the first push should be `-CatchUpDays 92`; the daily stock
+  picture of 16.11–16.12 is gone for good. Same day also deleted: `amocrm_pipeline_snapshots`, `crm_employee_reports`,
+  `agent_actions` older than 17.09.2026. `check-push.ps1` (01.12) = read-only check of the task, its runs, the gateway's session. The missing columns
   (so'm totals, `SlpName`, `CreateDate`/`CreateTS`, `ObjType`, `CodeBars`, credit notes, entered-late
   sales) and `get_supplier_balances` are written in `sap-gateway/` (2026-10-09); supplier balances
   **arrive** (09.10, every column). An older duplicate Windows task also runs at :17/:47 — delete it. Billz → SAP check is on **trial** (results to the admin) until the owner
