@@ -2230,3 +2230,21 @@ CREATE TABLE IF NOT EXISTS hub_links_used (
     digest   TEXT         PRIMARY KEY,
     used_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
+
+-- MG shop system → SAP B1 document drafts (2026-12-21, integrations/mg_shop/sap_drafts.py, spec 42). DRAFTS ONLY:
+-- the newest build of each SAP document a receipt (or a shop's day) would make. Nothing here is ever sent to SAP; there
+-- is deliberately no «sent» column. Closed on /db (built from sales figures).
+CREATE TABLE IF NOT EXISTS mg_sap_drafts (
+    key         TEXT PRIMARY KEY,                    -- r:<mg receipt id>:<kind> or d:<day>:<shop>:<kind>
+    kind        TEXT NOT NULL CHECK (kind IN ('invoice', 'credit_note')),
+    sap_object  TEXT NOT NULL,                       -- Service Layer entity: Invoices / CreditNotes
+    day         DATE NOT NULL,
+    shop        TEXT NOT NULL,
+    receipts    JSONB NOT NULL DEFAULT '[]'::jsonb,  -- MG receipt numbers in it
+    payload     JSONB NOT NULL,                      -- the document as it would be posted
+    blocks      JSONB NOT NULL DEFAULT '{}'::jsonb,  -- what is missing (code → item / shop names)
+    asks        JSONB NOT NULL DEFAULT '{}'::jsonb,  -- what needs accounting's rule (code → count)
+    status      TEXT NOT NULL CHECK (status IN ('ready', 'blocked')),
+    built_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mg_sap_drafts_day ON mg_sap_drafts (day);

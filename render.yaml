@@ -210,6 +210,21 @@ envVarGroups:
       # from BILLZ -> Настройки -> Компания -> Ключи интеграции.
       - key: BILLZ_SECRET_TOKEN
         sync: false
+      # MG, our own shop system (emjiemai/mg), read-only -> SAP document DRAFTS
+      # only (integrations/mg_shop/, spec 42): the MG address, a user whose role
+      # has only "View all sales" + "View catalog", and the SAP mapping.
+      - key: MG_SHOP_URL
+        sync: false
+      - key: MG_SHOP_LOGIN
+        sync: false
+      - key: MG_SHOP_PASSWORD
+        sync: false
+      - key: MG_SAP_WAREHOUSES
+        sync: false
+      - key: MG_SAP_CARD_CODE
+        sync: false
+      - key: MG_SAP_PRICES_INCLUDE_VAT
+        sync: false
       # 1C (Бухгалтерия для Узбекистана on Clobus), OData, read-only
       # (integrations/onec/): the database's .../odata/standard.odata/ address
       # and the OData service user's login and password.

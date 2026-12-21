@@ -17358,6 +17358,138 @@ def test_sap_catch_up_1215() -> None:
     check_true("the push README tells how to catch up", "-CatchUpDays 45" in readme)
 
 
+def test_mg_sap_drafts_1221() -> None:
+    """21.12.2026: MG (our own shop system) receipts → SAP document DRAFTS only — read-only on MG, nothing sent to SAP
+    (every SAP sales document is a tax event; the owner decides what is entered)."""
+    print("MG receipts → SAP drafts, never sent (21.12.2026)")
+    import asyncio
+
+    import httpx
+
+    from integrations.api import db_viewer
+    from integrations.common.config import Settings
+    from integrations.mg_shop import client as mc
+    from integrations.mg_shop import sap_drafts as sd
+
+    root = Path(__file__).resolve().parents[1]
+    products = {
+        "p1": {"id": "p1", "type": "product", "name": "Forerunner 265", "barcode": "753759", "sku": ""},
+        "p2": {"id": "p2", "type": "product", "name": "Tanita BC-545", "barcode": "", "sku": "TAN-545"},
+        "p3": {"id": "p3", "type": "product", "name": "Unknown <watch>", "barcode": "999", "sku": "NOPE"},
+        "s1": {"id": "s1", "type": "service", "name": "Engraving", "barcode": "", "sku": ""},
+    }
+    m = sd.Mapping(items_by_barcode={"753759": "GAR-FR265"}, item_codes=frozenset({"GAR-FR265", "TAN-545"}),
+                   warehouses=sd.parse_warehouses("Garmin Abay = G.A._01; Garmin Minor=05"),
+                   sap_warehouses=frozenset({"G.A._01", "05"}), card_code="C-RETAIL",
+                   salespeople={sd.norm_name("Азиза"): 7}, vat="yes")
+    sale = {"id": "o1", "number": 101, "type": "SALE", "at": "2026-12-20T20:30:00.000Z", "shop": "Garmin Abay",
+            "customer": None, "debt": None, "gift": 0, "cashback_used": 0, "offline": 0,
+            "items": [{"kind": "sale", "product_id": "p1", "qty": 1, "total": 4_900_000, "seller": "Азиза"},
+                      {"kind": "sale", "product_id": "p2", "qty": 2, "total": 1_000_000, "seller": "Азиза"},
+                      {"kind": "sale", "product_id": "p2", "qty": 1, "total": 500_000, "seller": "Азиза"}]}
+    exchange = {"id": "o2", "number": 102, "type": "EXCHANGE", "at": "2026-12-21T06:00:00Z", "shop": "garmin abay",
+                "customer": "Анвар", "debt": {"amount": 1}, "gift": 0, "cashback_used": 5000, "offline": 0,
+                "items": [{"kind": "sale", "product_id": "p2", "qty": 1, "total": 500_000, "seller": "Bekzod"},
+                          {"kind": "return", "product_id": "p1", "qty": 1, "total": 4_900_000, "seller": "Bekzod"}]}
+    odd = {"id": "o3", "number": 103, "type": "SALE", "at": "2026-12-21T07:00:00Z", "shop": "Garmin Malika",
+           "items": [{"kind": "sale", "product_id": "p3", "qty": 1, "total": 10, "name": "Unknown <watch>"},
+                     {"kind": "sale", "product_id": "s1", "qty": 1, "total": 10, "name": "Engraving"}]}
+
+    check("MG's UTC time → the Tashkent day", sd.local_day(sale["at"]).isoformat(), "2026-12-21")
+    d1 = sd.receipt_drafts(sale, products, m)
+    check("a sale = one invoice, ready", [(d.kind, d.sap_object, d.status) for d in d1], [("invoice", "Invoices", "ready")])
+    pl = d1[0].payload
+    check("header as the shop enters it today: walk-in customer, UZS, the receipt number, the day",
+          (pl["CardCode"], pl["DocCurrency"], pl["NumAtCard"], pl["DocDate"], pl["SalesPersonCode"]),
+          ("C-RETAIL", "UZS", "MG-101", "2026-12-21", 7))
+    check("lines: barcode and SKU mapped, one line per item, unit price after discount, the shop's warehouse",
+          pl["DocumentLines"], [{"ItemCode": "GAR-FR265", "Quantity": 1.0, "PriceAfterVAT": 4900000.0, "WarehouseCode": "G.A._01"},
+                                {"ItemCode": "TAN-545", "Quantity": 3.0, "PriceAfterVAT": 500000.0, "WarehouseCode": "G.A._01"}])
+    check("lines add up to what MG took", sum(x["Quantity"] * x["PriceAfterVAT"] for x in pl["DocumentLines"]),
+          sum(i["total"] for i in sale["items"]))
+    d2 = sd.receipt_drafts(exchange, products, m)
+    check("an exchange = an invoice and a credit note", [(d.kind, d.payload["NumAtCard"]) for d in d2],
+          [("invoice", "MG-102"), ("credit_note", "MG-102-R")])
+    check("...questions counted, never guessed (credit, cashback, named buyer, unknown seller, return)",
+          sorted(d2[1].asks), ["cashback", "debt", "named_customer", "return", "seller_unmatched"])
+    check_true("...no salesperson guessed", "SalesPersonCode" not in d2[0].payload)
+    d3 = sd.receipt_drafts(odd, products, m)[0]
+    check("unknown item, a service, a shop with no warehouse → blocked, named",
+          (d3.status, d3.blocks), ("blocked", {"no_warehouse": ["Garmin Malika"], "item_unmapped": ["Unknown <watch>"],
+                                               "not_an_item": ["Engraving"]}))
+    undecided = sd.Mapping(**{**m.__dict__, "vat": "", "card_code": ""})
+    check("VAT rule or walk-in customer not chosen → every draft blocked",
+          sorted(sd.receipt_drafts(sale, products, undecided)[0].blocks), ["no_customer", "vat_undecided"])
+    no_vat = sd.Mapping(**{**m.__dict__, "vat": "no"})
+    check_true("prices without VAT → UnitPrice", "UnitPrice" in sd.receipt_drafts(sale, products, no_vat)[0].payload["DocumentLines"][0])
+    daily = sd.Mapping(**{**m.__dict__, "mode": "daily"})
+    dd = sd.build([sale, exchange], products, daily)
+    check("daily: one invoice + one credit note for the shop's day (case of the shop name ignored)",
+          [(d.kind, d.payload["NumAtCard"], d.receipts) for d in dd],
+          [("invoice", "MG-20261221-G.A._01", [101, 102]), ("credit_note", "MG-20261221-G.A._01-R", [102])])
+    check("...items added up across receipts", dd[0].payload["DocumentLines"][1]["Quantity"], 4.0)
+    check_true("...no salesperson on a many-seller document", "SalesPersonCode" not in dd[0].payload)
+    text = sd.summary_text(sd.build([sale, exchange, odd], products, m), 3, sd.local_day(sale["at"]), sd.local_day(odd["at"]), "receipt")
+    check_true("/mgsap text: says nothing is sent, counts, names to map (escaped)",
+               "SAP'га ҳеч нарса юборилмайди" in text and "Unknown &lt;watch&gt;" in text and "Garmin Malika" in text)
+    check("...never a sum", [n for n in ("4900000", "4 900 000", "500000", "1000000") if n in text.replace(" ", "")], [])
+
+    calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path == "/api/login":
+            ok = b'"pw"' in request.content
+            return httpx.Response(200 if ok else 401, json={"ok": ok}, headers={"set-cookie": "mg_session=x; Path=/"})
+        if request.url.path == "/api/logout":
+            return httpx.Response(200, json={"ok": True})
+        if request.url.path == "/api/sales":
+            return httpx.Response(200, json=[{"id": "o2"}, {"id": "o1"}])
+        if request.url.path.startswith("/api/sales/"):
+            return httpx.Response(200, json=sale if request.url.path.endswith("o1") else exchange)
+        if request.url.path == "/api/catalog":
+            return httpx.Response(200, json={"products": list(products.values())})
+        return httpx.Response(404)
+
+    async def read() -> tuple[int, list[int]]:
+        async with mc.MgShopClient("http://127.0.0.1:4173", "sap", "pw", transport=httpx.MockTransport(handler)) as mg:
+            cat = await mg.catalog()
+            rs = await mg.receipts(sd.local_day(sale["at"]), sd.local_day(odd["at"]))
+        return len(cat), [r["number"] for r in rs]
+
+    check("client reads the catalog and receipts oldest first", asyncio.run(read()), (4, [101, 102]))
+    check("...and only GETs between login and logout",
+          sorted({m_ for m_, path in calls if path not in ("/api/login", "/api/logout")}), ["GET"])
+
+    async def refused(url: str, pw: str) -> str:
+        try:
+            async with mc.MgShopClient(url, "sap", pw, transport=httpx.MockTransport(handler)):
+                return "opened"
+        except mc.MgShopError as exc:
+            return "refused" if "login" in str(exc) else "http"
+    check("a wrong password / a plain-http address is refused",
+          (asyncio.run(refused("http://127.0.0.1:4173", "bad")), asyncio.run(refused("http://mg.example.com", "pw"))),
+          ("refused", "http"))
+    src = (root / "integrations" / "mg_shop" / "client.py").read_text(encoding="utf-8")
+    check("client: no writing call but login / logout", sorted(set(re.findall(r'\.(post|put|patch|delete)\("([^"]+)"', src))),
+          [("post", "/api/login"), ("post", "/api/logout")])
+    hits = sorted(str(f.relative_to(root)) for f in (root / "integrations").rglob("*.py")
+                  if "b1s/" in f.read_text(encoding="utf-8"))
+    check("only the drafts' description names SAP's Service Layer", hits, ["integrations/mg_shop/sap_drafts.py"])
+    drafts_src = (root / "integrations" / "mg_shop" / "sap_drafts.py").read_text(encoding="utf-8")
+    check_true("...and the drafts module makes no HTTP call", "httpx" not in drafts_src and "aiohttp" not in drafts_src
+               and "urllib" not in drafts_src)
+    schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    block = schema.split("CREATE TABLE IF NOT EXISTS mg_sap_drafts", 1)[1].split(");", 1)[0]
+    check_true("schema: mg_sap_drafts, with no «sent» column", "status" in block and "sent" not in block.lower())
+    check_true("/db: the drafts stay closed (sales figures)", "mg_sap_drafts" not in db_viewer.TECHNICAL_TABLES)
+    s = Settings(_env_file=None)
+    check("settings default: not connected, one document per receipt, VAT undecided",
+          (s.mg_shop_url, s.mg_sap_mode, s.mg_sap_prices_include_vat), ("", "receipt", ""))
+    admin = (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
+    check_true("Admin Bot /mgsap", '["/mgsap"]' in admin and "_show_mg_sap" in admin)
+
+
 def test_focus_plan_1221() -> None:
     """21.12.2026: the Boss's 7-day plan, only its work-focus part — asked WITH the daily report (the owner's second
     version), the answer added to the report; no monitoring, no KPI; trial = the owner only; and no morning pictures."""
@@ -17686,6 +17818,7 @@ def main() -> int:
         test_sap_no_admin_1215,
         test_hub_figure_words_1216,
         test_focus_plan_1221,
+        test_mg_sap_drafts_1221,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

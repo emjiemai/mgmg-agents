@@ -1,0 +1,70 @@
+# 42 — MG shop system → SAP B1 (drafts only)
+
+**Status (2026-12-21): ready as DRAFTS. Nothing is sent to SAP.** The owner: «we built our own Billz
+(emjiemai/mg) … from there we enter sales and it automatically enters to SAP B1 … BE CAREFUL BECAUSE EVERY
+ENTRANCE MIGHT COST. TAX PROBLEM … JUST MAKE IT READY». Every SAP sales document is a tax event, so the posting step
+is deliberately **not built** until the questions below are answered.
+
+## What it does today
+
+1. Reads MG (read-only): `POST /api/login`, then only `GET /api/catalog`, `/api/sales?from&to`, `/api/sales/{id}`
+   (`integrations/mg_shop/client.py`). The MG user has a role with **only** «View all sales» + «View catalog».
+2. Turns each receipt into the SAP Service Layer document it would make (`integrations/mg_shop/sap_drafts.py`):
+   * a sale → `Invoices` (A/R invoice); a return → `CreditNotes`; an exchange → both;
+   * header: `CardCode` = the walk-in customer (`MG_SAP_CARD_CODE`), `DocDate` / `TaxDate` = the receipt's Tashkent
+     day, `DocCurrency` UZS, `NumAtCard` = `MG-<receipt №>` (`-R` for the credit note), the salesperson when the
+     seller's name matches a SAP salesperson;
+   * lines: `ItemCode` (MG barcode = SAP `CodeBars` on exactly one sellable item, else MG SKU = `ItemCode`),
+     `Quantity`, the price after discount per unit (`PriceAfterVAT` if MG prices include VAT, `UnitPrice` if not),
+     `WarehouseCode` from `MG_SAP_WAREHOUSES`.
+   * `MG_SAP_MODE=daily`: one document per shop and day instead (items added up, `NumAtCard` `MG-YYYYMMDD-<whs>`).
+3. Stores the newest build of each in `mg_sap_drafts` (status `ready` / `blocked`, closed on `/db`). No «sent» column.
+4. **Admin Bot `/mgsap [days]`** (yesterday and today, or up to 31 days): receipts read, drafts ready / blocked,
+   why blocked (with item / shop names to map), and how many need a rule — counts only, never a sum.
+
+This mirrors how the Garmin shop enters Billz cheques by hand today (SAP push of 21.12: 52 documents of the shop
+user in 14 days — one A/R invoice per cheque, UZS, warehouses G.A._01 / 05 / G.A._02, 29 of them on one walk-in
+customer, the salesperson set).
+
+**Blocked** = cannot be posted as it is: VAT rule not chosen, no walk-in customer code, a shop with no SAP
+warehouse, an item SAP doesn't know (or a service / bundle). **Needs a rule** (counted, never guessed): returns,
+sales on credit, gift cards, cashback, a named customer, a seller not in SAP, offline sales.
+
+## Settings (Render, mgmg-api)
+
+| Key | Example | |
+|---|---|---|
+| `MG_SHOP_URL` | `https://mg-xxxx.onrender.com` | https only |
+| `MG_SHOP_LOGIN` / `MG_SHOP_PASSWORD` | | the read-only MG user |
+| `MG_SAP_WAREHOUSES` | `Garmin Abay=G.A._01;Garmin Minor=05` | MG shop names → SAP warehouses |
+| `MG_SAP_CARD_CODE` | | SAP walk-in customer |
+| `MG_SAP_PRICES_INCLUDE_VAT` | `yes` / `no` | empty = every draft blocked |
+| `MG_SAP_MODE` | `receipt` (default) / `daily` | |
+
+## Questions before anything is posted (for the owner, accounting, the SAP partner)
+
+1. **Which documents?** A/R invoice per receipt (as today), one per shop and day, or A/R invoice + incoming payment?
+   Delivery first? Does each SAP document create an e-invoice / tax record (soliq, Didox) or cost a fee?
+2. **Fiscal receipts.** MG prints **non-fiscal** receipts (its own README: no OFD / online cash register). Is the
+   fiscal receipt made elsewhere (the old Billz till, a virtual cash register)? A sale in SAP without a fiscal
+   receipt — accounting's call.
+3. **VAT.** Do MG prices include VAT (12 %)? Which SAP tax group for retail?
+4. **Customer.** Which SAP customer for walk-in buyers? Named MG customers: a SAP customer each, or the walk-in one?
+5. **Payments.** Cash / Uzcard / Humo / Click / Payme → which SAP accounts? Are incoming payments entered in SAP or
+   only in 1C? Sales on credit, gift cards, cashback?
+6. **Returns.** A credit note against the original invoice, or standalone? Who approves?
+7. **Items.** MG products must carry the SAP barcode or the SAP `ItemCode` as SKU; who keeps them in step? Services
+   and bundles?
+8. **Warehouses.** Which SAP warehouse for each MG shop?
+9. **When and who.** Live (each receipt), every hour, or once a day after accounting checks the drafts? Which SAP
+   user posts (a separate «MG» user with A/R invoice rights only)?
+10. **Billz.** Does MG replace Billz in the shop? Until then the Billz → SAP check (spec 17) keeps comparing Billz.
+
+## What posting would need (not built)
+
+* SAP B1 **Service Layer** (on the SAP server in the office network, usually `https://<server>:50000/b1s/v1`) and a
+  SAP user with rights to add those documents only — the gateway's HANA user is read-only and stays so.
+* A small poster on the gateway computer (Service Layer is not reachable from Render): takes only drafts accounting
+  approved, checks SAP for the same `NumAtCard` first (never twice — a duplicate = double tax), posts, records the
+  SAP `DocEntry`, stops at the first error.
+* A switch that is off by default, a daily limit, and the Director / accounting told of each batch.

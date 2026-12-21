@@ -268,6 +268,8 @@ async def handle_admin_message(message: dict[str, Any], run_id: uuid.UUID) -> st
         return outcome
     if text.split()[:1] and text.split()[0] in ("/haftalik", "/ҳафталик"):  # 7-day plan's focus questions (21.12)
         return await _show_focus_plan(run_id)
+    if text.split()[:1] == ["/mgsap"]:  # MG receipts → SAP document drafts, never sent (mg_shop, 21.12)
+        return await _show_mg_sap(text, run_id)
     if text in DUTIES_COMMANDS:
         from integrations.org_bot import duties, duty_tasks
 
@@ -1280,6 +1282,32 @@ async def _edit(callback: dict[str, Any], text: str, keyboard: dict[str, Any], r
         await bot._edit_message(  # noqa: SLF001 — same-package reuse of a generic edit helper
             chat_id=str(message["chat"]["id"]), message_id=message["message_id"], text=text, reply_markup=keyboard
         )
+
+
+async def _show_mg_sap(text: str, run_id: uuid.UUID) -> str:
+    """/mgsap [days ≤ 31]: MG receipts of yesterday and today (or the last N days) → SAP drafts, counts only."""
+    from datetime import timedelta
+
+    from integrations.common.timeutil import today_local
+    from integrations.mg_shop import client, sap_drafts
+
+    parts = text.split()
+    days = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() and 1 <= int(parts[1]) <= 31 else 2
+    if not client.configured():
+        await tell_admin("🧾 MG → SAP: уланмаган. Render'да MG_SHOP_URL, MG_SHOP_LOGIN, MG_SHOP_PASSWORD керак (MG'да фақат "
+                         "«View all sales» + «View catalog» ҳуқуқли фойдаланувчи). SAP'га ҳеч нарса юборилмайди — "
+                         "фақат қоралама.", run_id)
+        return "mg_sap_not_configured"
+    day_to = today_local()
+    day_from = day_to - timedelta(days=days - 1)
+    try:
+        drafts, receipts, mode = await sap_drafts.run(day_from, day_to)
+    except client.MgShopError as exc:
+        log.warning("mg sap drafts failed: {}", exc)
+        await tell_admin(f"🧾 MG → SAP: MG ўқилмади — {escape(str(exc))}", run_id)
+        return "mg_sap_failed"
+    await tell_admin(sap_drafts.summary_text(drafts, receipts, day_from, day_to, mode), run_id)
+    return "mg_sap_shown"
 
 
 async def _show_focus_plan(run_id: uuid.UUID) -> str:
