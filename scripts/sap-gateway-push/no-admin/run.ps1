@@ -1,7 +1,7 @@
 # One run (2026-12-15, no administrator rights needed): the SAP gateway must answer -- it is started hidden when it
 # doesn't -- then SAP data goes to the Command Center. schedule.ps1 runs this every 30 minutes. By hand:
 #   powershell -ExecutionPolicy Bypass -File .\run.ps1                   # a normal push
-#   powershell -ExecutionPolicy Bypass -File .\run.ps1 -CatchUpDays 45   # once, after the push was off (at most 92)
+#   powershell -ExecutionPolicy Bypass -File .\run.ps1 -CatchUpDays 92   # once, after the push was off (at most 92)
 #   powershell -ExecutionPolicy Bypass -File .\run.ps1 -Check            # checks only, sends no data
 # Exit code: 0 = done, 1 = a problem (shown above), 2 = not set up yet (setup.ps1).
 

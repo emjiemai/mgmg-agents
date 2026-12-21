@@ -17587,7 +17587,7 @@ def test_sap_no_admin_1215() -> None:
 
     guide = (folder / "START-HERE.txt").read_text(encoding="utf-8")
     check_true("START-HERE: the zip's own name, setup, the catch-up once, the task, Disconnect not Sign out",
-               f"Desktop\\{mb.ZIP_NAME}" in guide and "setup.ps1" in guide and "run.ps1 -CatchUpDays 45" in guide
+               f"Desktop\\{mb.ZIP_NAME}" in guide and "setup.ps1" in guide and "run.ps1 -CatchUpDays 92" in guide
                and "schedule.ps1" in guide and "Disconnect" in guide and guide.isascii())
     readme = (root / "scripts" / "sap-gateway-push" / "README.md").read_text(encoding="utf-8")
     check_true("the push README tells how to run it without administrator rights",

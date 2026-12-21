@@ -24,7 +24,10 @@ No installation, no administrator.
 
 3. Once, the catch-up (the days the push missed):
 
-     powershell -ExecutionPolicy Bypass -File .\run.ps1 -CatchUpDays 45
+     powershell -ExecutionPolicy Bypass -File .\run.ps1 -CatchUpDays 92
+
+   (92 days = the most the gateway gives; the SAP data in the Command Center
+   was cleared on 16.12.2026, so the first push brings back all it can)
 
 4. Every 30 minutes from now on:
 
