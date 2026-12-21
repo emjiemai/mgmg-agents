@@ -354,6 +354,7 @@ FULL_DATASETS: dict[str, tuple[str, ...]] = {
     "stock_transfers": ("DocEntry", "LineNum"),    # OWTR + WTR1, last 45 days: warehouse to warehouse
     "inventory_moves": ("ObjType", "DocEntry", "LineNum"),  # OIGN (59) + OIGE (60): goods receipts / issues
     "so_open_lines": ("DocEntry", "LineNum"),      # ORDR + RDR1, open lines: customers' orders still to deliver
+    "accounts": ("AcctCode",),                     # OACT, the chart of accounts — codes and names, no balances (21.12)
 }
 
 # How long the long history keeps (F4): the daily stock picture and the movement lines.

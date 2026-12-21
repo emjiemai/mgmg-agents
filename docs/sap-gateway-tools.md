@@ -286,3 +286,14 @@ Without it each tool answers «insufficient privilege» and the push logs a warn
 gets — also go to `POST https://<OmaiHost>/sap/data/<kind>` with header `X-Omai-Secret: <SAP_PUSH_WEBHOOK_SECRET>`.
 OMAI reads the HANA column names as they are (`omai/connectors/sap_b1.py`). An OMAI failure is logged only.
 
+## Chart of accounts (2026-12-21)
+
+| Tool | SAP tables | Kind | Kept |
+| ---- | ---------- | ---- | ---- |
+| `get_accounts` `{}` | OACT: `AcctCode`, `AcctName`, `ActCurr`, `Postable`, `FrozenFor`, `ActType`, `FatherNum`, `Levels` | `accounts` | snapshot — **no balance** is read |
+
+Why: MG (our own shop system, spec 42) books each payment type and till to a SAP account; the accounting team named
+them (e.g. 57221 Uzcard, 50210 the Garmin shop's cash). This tool lets us check those codes exist, are postable and
+in which currency. Incoming / outgoing payments (`get_incoming_payments`, `get_outgoing_payments`) now also carry
+`CashAcct` and `TrsfrAcct` — the accounts each payment went to. OACT is not in the 2026-10-02 column export; its
+columns are listed under `documented` in `scripts/sap-gateway-push/sap_columns.json`.

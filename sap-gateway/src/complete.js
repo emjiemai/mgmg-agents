@@ -71,7 +71,7 @@ async function payments(table, category, { days: wanted = 45, limit = 20000 } = 
   const rows = await exec(`
     SELECT P."DocEntry", P."DocNum", P."DocDate", P."CardCode", P."CardName", P."DocCurr", P."DocTotal",
            P."DocTotalSy", P."DocTotalFC", P."CashSum", P."TrsfrSum", P."CheckSum", P."CreditSum", P."Canceled",
-           P."Comments"
+           P."Comments", P."CashAcct", P."TrsfrAcct"
     FROM ${tableRef(table)} P
     WHERE P."Canceled" = 'N' AND P."DocDate" >= ADD_DAYS(CURRENT_DATE, ?)
     ORDER BY P."DocDate" DESC, P."DocEntry" DESC
@@ -127,6 +127,19 @@ export async function getSalesPeople({ limit = 1000 } = {}) {
     LIMIT ${safeLimit}
   `);
   return result('sales_people', 'OSLP', rows);
+}
+
+/** The chart of accounts (OACT, 2026-12-21): code, name, currency, postable, frozen, type, parent — never a balance.
+ *  For setting up MG's payment types, tills and shops against SAP's accounts. */
+export async function getAccounts({ limit = 20000 } = {}) {
+  const safeLimit = normalizeLimit(limit, 20000, 50000);
+  const rows = await exec(`
+    SELECT A."AcctCode", A."AcctName", A."ActCurr", A."Postable", A."FrozenFor", A."ActType", A."FatherNum", A."Levels"
+    FROM ${tableRef('OACT')} A
+    ORDER BY A."AcctCode"
+    LIMIT ${safeLimit}
+  `);
+  return result('accounts', 'OACT', rows);
 }
 
 /** Every customer equipment card (OINS) — for service reminders. */

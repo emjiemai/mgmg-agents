@@ -60,6 +60,24 @@ sales on credit, gift cards, cashback, a named customer, a seller not in SAP, of
    user posts (a separate «MG» user with A/R invoice rights only)?
 10. **Billz.** Does MG replace Billz in the shop? Until then the Billz → SAP check (spec 17) keeps comparing Billz.
 
+## MG's own SAP sender (review of commit 3419f8c, 21.12)
+
+A friend added a sender to MG itself (`server/sap.ts`, off until switched on): sale → invoice + incoming payments,
+return → credit note + outgoing payment, exchanges through a clearing account, credit sales on their own SAP customer
+(created by MG), repayments, supplier receipts / returns, transfers, write-offs, stocktaking, and journal entries for
+income, expenses, cash collection, gift cards and shift differences. Duplicate-safe (looks for its `MG-…` reference
+before resending), one run at a time; 38 tests pass against a pretend SAP. **Only one route may post** — ours stays
+drafts. Before it is switched on:
+
+1. **Currency:** no `DocCurrency` on any document, payment or journal line, while SAP's local currency is USD and all
+   the shop's invoices are in UZS (90 of 90, 14 days) — so'm would be booked as dollars. «Load products» takes price
+   list 1 without checking its currency.
+2. **Serial numbers:** 24 of the 47 items the Garmin shop sold in 14 days have serial-number cards in SAP (261 items,
+   2 196 cards); MG does not handle serials → those invoices would be refused.
+3. **Reach:** MG runs on Render, SAP on the office network — don't open the Service Layer to the internet.
+4. **Double stock:** goods reach the shop by SAP transfers; an MG import without a supplier becomes a SAP goods receipt.
+5. Journal entries, supplier payments and new SAP customers — accounting's books, their agreement first; test company.
+
 ## What posting would need (not built)
 
 * SAP B1 **Service Layer** (on the SAP server in the office network, usually `https://<server>:50000/b1s/v1`) and a

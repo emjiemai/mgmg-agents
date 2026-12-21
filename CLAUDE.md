@@ -62,7 +62,10 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   «our own Billz»). Read-only client (login, then GET only); each receipt → the SAP Service Layer A/R invoice / credit
   note it would make, stored in `mg_sap_drafts`; Admin Bot `/mgsap` counts. **Nothing is posted to SAP** — every SAP
   sales document is a tax event (the owner: «be careful … tax problem»); the posting step is not built until the owner
-  and accounting answer spec 42's questions. Don't add a sender without that.
+  and accounting answer spec 42's questions. Don't add a sender without that. **MG has its own SAP sender** (a friend's
+  commit 3419f8c, off by default): only ONE route may post; its review (no `DocCurrency` while SAP's local currency is
+  USD, serial-numbered items, Render can't reach SAP on the LAN, double stock from imports) is in spec 42. Gateway tool
+  `get_accounts` (OACT, no balances) checks the accounts MG is set up with.
 - **Database review** (2026-10-17, `agents/db-review/`, `docs/agent-specs/24-db-review.md`, Admin Bot `/baza`): the bot's own
   tables only, safe UPDATE fixes, counts to IT. **Report calendar**: the Director's `/hisobotlar` (PNG).
 - IT's technical report (`agents/tech-report/`, last in the 08:00 job, Admin Bot `/texnik`): connections,

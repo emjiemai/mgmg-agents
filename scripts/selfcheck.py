@@ -6832,7 +6832,7 @@ def test_sap_everything() -> None:
     server = (root / "sap-gateway" / "src" / "server.js").read_text(encoding="utf-8")
     script = (root / "scripts" / "sap-gateway-push" / "push-ar-aging.ps1").read_text(encoding="utf-8")
     more = re.findall(r'@\{ Tool = "(\w+)"; Kind = "(\w+)"; Body = \'([^\']*)\'; Fallback = "(\w*)" \}', script)
-    check("the push calls 16 more complete tools (12 + 4 SAP history, 16.11)", len(more), 16)
+    check("the push calls 17 more complete tools (12 + 4 SAP history, 16.11 + the chart of accounts, 21.12)", len(more), 17)
     served = set(re.findall(r"app\.post\('/tools/(\w+)'", server))
     check_true("the gateway serves every one", {t for t, _k, _b, _f in more} <= served)
     check_true("each lands in a kind the Command Center stores and the analyst knows",
@@ -11516,6 +11516,8 @@ def test_sap_gateway_code() -> None:
     columns = dict(exported["tables"])
     # F4 (16.11): document tables not in the export share the standard marketing-document columns
     columns.update({t: columns[src] for t, src in exported.get("standard_copies", {}).items() if not t.startswith("_")})
+    # 21.12: standard tables not in the export (OACT), with the columns SAP documents
+    columns.update({t: cols for t, cols in exported.get("documented", {}).items() if not t.startswith("_")})
     sources = {f.name: f.read_text(encoding="utf-8") for f in sorted((gateway / "src").glob("*.js"))}
     check_true("no secrets in the repo copy", not (gateway / ".env").exists()
                and all("HANA_PASSWORD=" not in s or s.startswith("#") for s in sources.values()))
@@ -17358,6 +17360,25 @@ def test_sap_catch_up_1215() -> None:
     check_true("the push README tells how to catch up", "-CatchUpDays 45" in readme)
 
 
+def test_sap_accounts_1221() -> None:
+    """21.12.2026: the gateway sends SAP's chart of accounts (codes, names, currency — never a balance) and the accounts
+    each payment went to, so MG's payment types and tills can be checked against SAP."""
+    print("SAP chart of accounts through the gateway (21.12.2026)")
+    from integrations.sap import push_handler
+
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "sap-gateway" / "src" / "complete.js").read_text(encoding="utf-8")
+    query = js.split("export async function getAccounts", 1)[1].split("return result(", 1)[0]
+    check("accounts: codes, names, currency, postable — no balance column",
+          [c for c in ("CurrTotal", "SysTotal", "FcTotal", "Balance") if c in query], [])
+    check_true("...from OACT, as kind «accounts»", "tableRef('OACT')" in query and "result('accounts', 'OACT'" in js)
+    check_true("payments carry the cash / transfer account they went to", 'P."CashAcct", P."TrsfrAcct"' in js)
+    script = (root / "scripts" / "sap-gateway-push" / "push-ar-aging.ps1").read_text(encoding="utf-8")
+    check_true("the push asks for it and stores it whole", 'Tool = "get_accounts"; Kind = "accounts"' in script
+               and push_handler.FULL_DATASETS.get("accounts") == ("AcctCode",))
+    check_true("the push script stays ASCII", script.isascii())
+
+
 def test_mg_sap_drafts_1221() -> None:
     """21.12.2026: MG (our own shop system) receipts → SAP document DRAFTS only — read-only on MG, nothing sent to SAP
     (every SAP sales document is a tax event; the owner decides what is entered)."""
@@ -17819,6 +17840,7 @@ def main() -> int:
         test_hub_figure_words_1216,
         test_focus_plan_1221,
         test_mg_sap_drafts_1221,
+        test_sap_accounts_1221,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

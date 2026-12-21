@@ -119,6 +119,8 @@ SAP_KINDS: dict[str, str] = {
                  "City, CreateDate (when the card was made — «энг охирги қўшилган») once the gateway sends it",
     "warehouses": "warehouse list (OWHS)",
     "sales_people": "sales employees (OSLP)",
+    "accounts": "the chart of accounts (OACT): AcctCode, AcctName, ActCurr (account currency, ## = all), Postable "
+                "(Y = can be posted to), FrozenFor, ActType, FatherNum — codes and names only, no balances",
     "equipment": "customer equipment cards (OINS)",
     "service_calls": "service calls (OSCL): every open one and every one of the last 180 days, with status and dates; "
                      "TechnicianName / AssigneeName = who handles it (once the gateway sends them; else only the ids)",

@@ -5079,5 +5079,9 @@
 "OIGE": "OPOR",
 "IGE1": "POR1",
 "RDR1": "POR1"
+},
+"documented": {
+"_note": "Standard SAP B1 tables not in the 2026-10-02 export, with the columns SAP documents for them (only those the gateway reads, 2026-12-21); the first push confirms them.",
+"OACT": ["AcctCode", "AcctName", "ActCurr", "Postable", "FrozenFor", "ActType", "FatherNum", "Levels"]
 }
 }

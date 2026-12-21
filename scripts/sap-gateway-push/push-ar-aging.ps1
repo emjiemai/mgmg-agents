@@ -97,6 +97,7 @@ $ExpectedColumns = @{
     "get_service_calls" = @("callID", "customer", "status", "createDate")
     "get_service_contracts" = @("ContractID", "CstmrCode", "EndDate")
     "get_item_sales" = @("ItemCode", "WhsCode", "Quantity", "LastSold")
+    "get_accounts" = @("AcctCode", "AcctName", "ActCurr", "Postable")
 }
 
 # Everything else the plan needs (2026-10-16): gateway tool -> Command Center kind, request body, and
@@ -118,7 +119,9 @@ $MoreTools = @(
     @{ Tool = "get_goods_receipts"; Kind = "goods_receipts"; Body = '{"days":45}'; Fallback = "" },
     @{ Tool = "get_stock_transfers"; Kind = "stock_transfers"; Body = '{"days":45}'; Fallback = "" },
     @{ Tool = "get_inventory_moves"; Kind = "inventory_moves"; Body = '{"days":45}'; Fallback = "" },
-    @{ Tool = "get_open_sales_order_lines"; Kind = "so_open_lines"; Body = '{}'; Fallback = "" }
+    @{ Tool = "get_open_sales_order_lines"; Kind = "so_open_lines"; Body = '{}'; Fallback = "" },
+    # The chart of accounts, no balances (2026-12-21): MG's payment types and tills are set up against it
+    @{ Tool = "get_accounts"; Kind = "accounts"; Body = '{}'; Fallback = "" }
 )
 
 function Write-Log {

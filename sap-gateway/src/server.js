@@ -28,7 +28,8 @@ import {
   getEquipment,
   getServiceCalls,
   getServiceContracts,
-  getItemSales
+  getItemSales,
+  getAccounts
 } from './complete.js';
 import {
   getGoodsReceipts,
@@ -109,6 +110,7 @@ app.post('/tools/get_equipment', toolHandler(getEquipment));
 app.post('/tools/get_service_calls', toolHandler(getServiceCalls));
 app.post('/tools/get_service_contracts', toolHandler(getServiceContracts));
 app.post('/tools/get_item_sales', toolHandler(getItemSales));
+app.post('/tools/get_accounts', toolHandler(getAccounts));
 // SAP history (F4, 2026-11-16, history.js): stock movements and open sales-order lines
 app.post('/tools/get_goods_receipts', toolHandler(getGoodsReceipts));
 app.post('/tools/get_stock_transfers', toolHandler(getStockTransfers));

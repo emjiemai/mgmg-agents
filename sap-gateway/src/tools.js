@@ -194,5 +194,12 @@ export const toolDefinitions = [
     path: '/tools/get_open_sales_order_lines',
     description: 'Every open sales-order line (ORDR/RDR1): what customers ordered and is still to deliver.',
     input: { limit: 'integer 1-100000, default 50000' }
+  },
+  {
+    name: 'get_accounts',
+    method: 'POST',
+    path: '/tools/get_accounts',
+    description: 'The chart of accounts: code, name, currency, postable, frozen, type, parent - no balances.',
+    input: { limit: 'integer 1-50000, default 20000' }
   }
 ];
