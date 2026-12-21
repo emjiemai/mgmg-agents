@@ -14801,11 +14801,20 @@ def test_garmin_screens_and_digest_1119() -> None:
         return []
 
     md.shop_sales = no_shop
+    from integrations.common.config import settings as _settings
+
+    pictures_before = _settings.morning_pictures
     try:
+        _settings.morning_pictures = False  # the default since 21.12 (the Boss): no report table in the morning
+        off_part, _off_texts, off_counts = asyncio.run(md.build(uuid.uuid4()))
+        _settings.morning_pictures = True
         calendar_part, texts, counts = asyncio.run(md.build(uuid.uuid4()))
     finally:
+        _settings.morning_pictures = pictures_before
         for obj, name, value in saved:
             setattr(obj, name, value)
+    check_true("build, pictures off (21.12): no report table, not counted as failed",
+               off_part is None and off_counts["failed"] == [] and "calendar" not in off_counts["parts"])
     check_true("build: the calendar failed and was skipped; sales (SAP unreadable said), reports, actions still built",
                calendar_part is None and counts["failed"] == ["calendar"] and [p for p, _ in texts] == ["sales", "reports", "actions"]
                and "маълумот олиб бўлмади" in texts[0][1] and "Бош" not in texts[2][1])
@@ -17350,19 +17359,19 @@ def test_sap_catch_up_1215() -> None:
 
 
 def test_focus_plan_1221() -> None:
-    """21.12.2026: the Boss's 7-day plan, only its work-focus part — 3 questions a day, before 19:00, no monitoring,
-    roles mapped to ours (never the Director), trial = the owner only, a reply is the answer."""
-    print("Focus questions from the 7-day plan (21.12.2026)")
-    from datetime import date, datetime
+    """21.12.2026: the Boss's 7-day plan, only its work-focus part — asked WITH the daily report (the owner's second
+    version), the answer added to the report; no monitoring, no KPI; trial = the owner only; and no morning pictures."""
+    print("Report questions from the 7-day plan; no morning pictures (21.12.2026)")
+    from datetime import date
 
+    from integrations.common.config import Settings
     from integrations.org_bot import focus_plan as fp
     from integrations.org_bot import tone
     from integrations.org_bot.roles import DIRECTOR_ROLE, ROLE_LABELS
 
-    per_day = [len(fp.slots_for(date(2026, 12, 21 + i))) for i in range(7)]  # 21.12.2026 is a Monday
-    check("three a day, Monday to Sunday", per_day, [3] * 7)
-    check_true("...all before 19:00 and from 08:00", all(time_ok for time_ok in
-               (s.at.hour >= 8 and s.at.hour < 19 for s in fp.PLAN)))
+    root = Path(__file__).resolve().parents[1]
+    mon = date(2026, 12, 21)  # a Monday
+    check("three a day, Monday to Sunday", [len(fp.slots_for(date(2026, 12, 21 + i))) for i in range(7)], [3] * 7)
     banned = ("танаффус", "камера", "youtube", "instagram", "дақиқа", "компьютер", "телефон", "чалғ", "ёлғон", "дангаса")
     words = " ".join(s.question + " " + s.step for s in fp.PLAN).lower()
     check("no monitoring / break / blame words", [b for b in banned if b in words], [])
@@ -17371,30 +17380,47 @@ def test_focus_plan_1221() -> None:
     check("...to roles that exist", sorted(mapped - set(ROLE_LABELS)), [])
     check_true("...never the Director", DIRECTOR_ROLE not in mapped)
     check("unique slots", len({s.key for s in fp.PLAN}), len(fp.PLAN))
-    mon_0835 = datetime(2026, 12, 21, 8, 35)
-    check("08:35 Monday: 08:15 and 08:30 due", [s.key for s in fp.due(mon_0835)], ["0-0815", "0-0830"])
-    check("08:50 Monday: 08:15 too late, 08:30 still", [s.key for s in fp.due(datetime(2026, 12, 21, 8, 50))], ["0-0830"])
-    check("Monday 22:00: nothing (never at night)", fp.due(datetime(2026, 12, 21, 22, 0)), [])
-    slot = fp.slots_for(date(2026, 12, 21))[1]
-    live, trial = fp.message(slot, trial=False), fp.message(slot, trial=True)
-    check_true("message: the plan's question and step", slot.question in live and slot.step in live)
+    check("Monday, Garmin сотув: the two sellers' questions", [s.key for s in fp.questions_for("garmin_sotuv", mon, trial=False)],
+          ["0-0830", "0-1630"])
+    check("Monday, IT: none", fp.questions_for("it", mon, trial=False), [])
+    check("Monday, trial: all three, whatever the role", len(fp.questions_for("it", mon, trial=True)), 3)
+    two = fp.questions_for("garmin_sotuv", mon, trial=False)
+    live, trial = fp.message(two, trial=False), fp.message(fp.questions_for("it", mon, trial=True), trial=True)
+    check_true("message: numbered questions + the plan's steps", "1. " in live and all(x.question in live and x.step in live for x in two))
     check_true("...polite", tone.is_polite(live))
-    check_true("trial says whom it would reach", "🧪" in trial and "Garmin сотув" in trial and "🧪" not in live)
-    check("one button «✅ Қилдим»", fp.keyboard("abc")["inline_keyboard"], [[{"text": "✅ Қилдим", "callback_data": "fq:abc:d"}]])
+    check_true("...the answer goes into the report", "ҳисоботингизга қўшиб қўяман" in live)
+    check_true("trial says whom each is for", "🧪 режада: Ҳар бир сотувчи → Garmin сотув, B2B сотув" in trial and "🧪" not in live)
+    one = fp.message(two[:1], trial=False)
+    check_true("one question: no number", "1. " not in one and "битта савол" in one)
+    check("added to the report", fp.report_addition(two, "Анвар ака, Hilton"),
+          "\n\nСавол: " + two[0].question + " / " + two[1].question + "\nЖавоб: Анвар ака, Hilton")
     check("off: 🧪 and ▶️", [b["callback_data"] for b in fp.switch_buttons(None)["inline_keyboard"][0]], ["fqs:trial", "fqs:live"])
     check("trial: ▶️ and ⏸", [b["callback_data"] for b in fp.switch_buttons("trial")["inline_keyboard"][0]], ["fqs:live", "fqs:off"])
-    ov = fp.overview("trial", date(2026, 12, 21), {"0-0830": (1, 1)})
-    check_true("overview: state, today, role table, no-KPI line", "🧪 Синов" in ov and "юборилди 1, жавоб 1" in ov
-               and "Ҳар бир сотувчи → Garmin сотув, B2B сотув" in ov and "KPI" in ov)
-    src = (Path(__file__).resolve().parents[1] / "integrations" / "org_bot" / "focus_plan.py").read_text(encoding="utf-8")
-    check_true("no KPI / minus / Director relay in the module", "kpi_points" not in src and "penalty" not in src
-               and "answer" not in src.split("async def set_switch")[1].split("async def today_counts")[0])
-    schema = (Path(__file__).resolve().parents[1] / "database" / "schema.sql").read_text(encoding="utf-8")
-    check_true("schema: focus_switch + focus_sent", "CREATE TABLE IF NOT EXISTS focus_switch" in schema
-               and "UNIQUE (day, slot, employee_id)" in schema)
-    ops = (Path(__file__).resolve().parents[1] / "integrations" / "org_bot" / "ops_manager.py").read_text(encoding="utf-8")
-    check_true("wired: callback + reply before duty answers", ops.index("focus_plan.take_message") < ops.index("duty_tasks.take_message")
-               and "focus_plan.handle_callback" in ops)
+    ov = fp.overview("trial", mon, {"0-0830": (1, 1)})
+    check_true("overview: state, today, role table, report line", "🧪 Синов" in ov and "сўралди 1, жавоб 1" in ov
+               and "Ҳар бир сотувчи → Garmin сотув, B2B сотув" in ov and "Ҳисобот юборилганда" in ov)
+    src = (root / "integrations" / "org_bot" / "focus_plan.py").read_text(encoding="utf-8")
+    check_true("no KPI / minus in the module", "kpi" not in src.split("# ---")[-1] and "penalty" not in src)
+    schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    check_true("schema: focus_switch + focus_sent + report_id", "CREATE TABLE IF NOT EXISTS focus_switch" in schema
+               and "ALTER TABLE focus_sent ADD COLUMN IF NOT EXISTS report_id" in schema)
+    ops = (root / "integrations" / "org_bot" / "ops_manager.py").read_text(encoding="utf-8")
+    save = ops[ops.index("async def _save_daily_report("):ops.index("async def _ask_report_or_ai(")]
+    check_true("asked after the report is saved, never over the follow-up", "focus_plan.ask_after_report" in save
+               and save.index("follow_up = await") < save.index("await focus_plan.ask_after_report(employee, saved"))
+    check_true("the answer is read before the report flow", ops.index("focus_plan.take_message") < ops.index("outcome = await _try_daily_report("))
+    app = (root / "integrations" / "api" / "app.py").read_text(encoding="utf-8")
+    check_true("no timed sending any more", "focus_plan" not in app)
+    # No pictures in the morning (the Boss, 21.12): text briefs, no report table — unless MORNING_PICTURES=true.
+    check("MORNING_PICTURES defaults to false", Settings.model_fields["morning_pictures"].default, False)
+    ceo = (root / "agents" / "ceo-daily-brief" / "agent.py").read_text(encoding="utf-8")
+    garmin = (root / "agents" / "garmin-brief" / "agent.py").read_text(encoding="utf-8")
+    digest = (root / "integrations" / "org_bot" / "morning_digest.py").read_text(encoding="utf-8")
+    check_true("the Director's brief drawn only with pictures on", 'and settings.morning_pictures:' in ceo)
+    check_true("the Garmin brief + team table only with pictures on", "if settings.morning_pictures:" in garmin
+               and "team_calendar(today) if settings.morning_pictures else None" in garmin)
+    check_true("the morning package's report table only with pictures on",
+               "if settings.morning_pictures:\n            png, view = await report_calendar.picture" in digest)
 
 
 def test_hub_figure_words_1216() -> None:

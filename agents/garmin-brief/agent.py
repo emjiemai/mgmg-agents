@@ -337,9 +337,10 @@ async def run(dry_run: bool = False, force: bool = False) -> int:
     values = view(data)
     picture: bytes | None = None
     try:
-        from integrations.reports import render as reports
+        if settings.morning_pictures:  # 21.12, the Boss: no pictures in the morning — the text unless switched back
+            from integrations.reports import render as reports
 
-        picture = reports.image("brief.html", **values)
+            picture = reports.image("brief.html", **values)
     except Exception as exc:  # noqa: BLE001 — never lose the brief over its layout
         log.error("Garmin brief image failed, sending text: {}", type(exc).__name__)
     if settings.dry_run:
@@ -356,7 +357,7 @@ async def run(dry_run: bool = False, force: bool = False) -> int:
         return 0
     run_id = uuid.uuid4()
     sent = 0
-    calendar = await team_calendar(today)
+    calendar = await team_calendar(today) if settings.morning_pictures else None  # 21.12: no report table
     async with TelegramBot(agent=AGENT, run_id=run_id,
                            bot_token=settings.ops_manager_bot_telegram_bot_token.get_secret_value()) as bot:
         for person in people:

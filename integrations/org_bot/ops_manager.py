@@ -36,7 +36,7 @@ from integrations.google.sheets_client import SheetsClient, SheetsError
 from integrations.org_bot import answer_polish
 from integrations.org_bot.progress import CHECKING, Progress
 from integrations.org_bot import (
-    admin, agenda, ai_chat, ai_checker, cheques, duties, duty_review, duty_tasks, excused, explanations, late_report, lead_tracker, old_stock, report_calendar, sap_entry, report_media, data_access, kpi, kpi_flow, kpi_score, leads, names, permission_flow, report_tools, store,
+    admin, agenda, ai_chat, ai_checker, cheques, duties, duty_review, duty_tasks, excused, focus_plan, explanations, late_report, lead_tracker, old_stock, report_calendar, sap_entry, report_media, data_access, kpi, kpi_flow, kpi_score, leads, names, permission_flow, report_tools, store,
     task_picker, task_register, task_tracker,
 )
 from integrations.org_bot.tone import casual, is_polite
@@ -430,13 +430,6 @@ async def _handle_callback(callback: dict[str, Any], run_id: uuid.UUID, backgrou
     review_outcome = await duty_review.handle_callback(prefix, rest, callback, run_id)
     if review_outcome is not None:
         return review_outcome
-
-    # «✅ Қилдим» on a work-focus question from the 7-day plan (focus_plan.py, 2026-12-21).
-    from integrations.org_bot import focus_plan
-
-    focus_outcome = await focus_plan.handle_callback(prefix, rest, callback, run_id)
-    if focus_outcome is not None:
-        return focus_outcome
 
     # Daily tasks from the register: ✅ / ⛔ / 👎 and the Director's ⏸ / ▶️ (duty_tasks.py, 2026-11-02).
     duty_outcome = await duty_tasks.handle_callback(prefix, rest, callback, run_id)
@@ -2084,10 +2077,13 @@ async def _save_daily_report(
     # employee has reported — but gets ONE short question asking for a number
     # or result. Whatever comes back is added to the report; nothing more is
     # asked (2026-09-28: "a little accuracy is enough").
-    if quiet:  # the caller says what happened (a held draft / a tap)
+    if quiet:  # the caller says what happened (a held draft / a tap); the plan's question goes just after its line
+        task = asyncio.create_task(_ask_focus_later(employee, saved, run_id))
+        _FOCUS_LATER.add(task)  # kept until done (a bare task can be collected mid-sleep)
+        task.add_done_callback(_FOCUS_LATER.discard)
         return "daily_report"
     follow_up = await _report_follow_up(text, employee["role"], run_id)
-    if follow_up:
+    if follow_up:  # one question at a time: the plan's question isn't asked over the follow-up
         await store.mark_report_followup(str(saved["id"]))
         await _reply(employee["telegram_user_id"], run_id, casual(escape(follow_up)))
         return "daily_report_weak"
@@ -2099,7 +2095,17 @@ async def _save_daily_report(
             f"раҳмат, ҳисоботингиз қабул қилинди, {escape(', '.join(missing))} рақамларини ҳам ёзсангиз қўшиб қўяман",
         )
     await _reply(employee["telegram_user_id"], run_id, ack)
+    await focus_plan.ask_after_report(employee, saved, run_id)  # today's question from the Boss's 7-day plan (21.12)
     return "daily_report"
+
+
+_FOCUS_LATER: set[asyncio.Task] = set()
+
+
+async def _ask_focus_later(employee: dict[str, Any], saved: dict[str, Any], run_id: uuid.UUID) -> None:
+    """After a quietly saved report the caller sends its own line first; the plan's question follows it."""
+    await asyncio.sleep(2)
+    await focus_plan.ask_after_report(employee, saved, run_id)
 
 
 async def _ask_report_or_ai(employee: dict[str, Any], text: str, run_id: uuid.UUID) -> str:
@@ -2516,9 +2522,8 @@ async def _handle_employee_message(
     lead_answer = await lead_tracker.take_message(employee, message, run_id)
     if lead_answer is not None:
         return lead_answer
-    # A reply to a work-focus question is its answer (focus_plan.py, 2026-12-21) — only a reply, never a plain message.
-    from integrations.org_bot import focus_plan
-
+    # The answer to the report's question from the 7-day plan (focus_plan.py, 2026-12-21): a reply, or the next plain
+    # message within 30 minutes — added to the report.
     focus_answer = await focus_plan.take_message(employee, message, run_id)
     if focus_answer is not None:
         return focus_answer

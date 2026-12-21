@@ -396,6 +396,10 @@ class Settings(BaseSettings):
     # The Boss's morning package after the brief picture (2026-11-19, org_bot/morning_digest.py): the report calendar,
     # yesterday's sales in detail, the reports in full, what everyone did.
     morning_digest_enabled: bool = True
+    # Pictures in the morning (2026-12-21, the Boss: «we don't need pictures»): false = the 08:00 briefs (the
+    # Director's, the Garmin manager's) go as text and the report table (hisobotlar.png) is left out of the morning;
+    # /hisobotlar on request still draws it. true = the designed pictures as before.
+    morning_pictures: bool = False
     # AI documenter (2026-11-17, integrations/reports/documenter.py): Graphviz for diagrams (the Docker image has
     # it); GRAPHVIZ_LIB_DIR only for a Graphviz unpacked outside the system paths (a laptop's tests).
     graphviz_dot: str = "dot"

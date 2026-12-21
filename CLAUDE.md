@@ -51,11 +51,13 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   `lead_groups.py`): each new Garmin lead (Garmin AI bot, + a phone added later; Primus/B2B leads to a group STOPPED the same day) goes as
   ONE message to its Telegram group, bound by `/lidlar_garmin` / `/lidlar_primus` typed there (admin or Director).
   In groups the OPS Manager bot ignores everything else.
-- **Work-focus questions** (2026-12-21, `focus_plan.py`, spec 41): from the Boss's printed 7-day plan the owner kept ONLY
-  the work part — 3 questions a day (08:00–18:00, word for word), ✅ Қилдим + reply = answer; **no monitoring** (breaks,
-  cameras, YouTube/Instagram, computers/phones, report-vs-system — «mostly illegal, too harsh, I'd be responsible»), no KPI,
-  no minus, nothing to the Director. Admin Bot `/haftalik`: 🧪 trial to the owner only / ▶️ plan roles (`ROLE_MAP`, never
-  the Director) / ⏸; no `focus_switch` row = off. Don't add the monitoring parts back.
+- **Report questions from the Boss's 7-day plan** (2026-12-21, `focus_plan.py`, spec 41): ONLY the work part, 3 a day
+  word for word — **asked when a person's daily report is saved** (their role's questions, one message), the reply / next
+  plain message ≤ 30 min added to that report («Савол / Жавоб»); **no monitoring** (breaks, cameras, YouTube/Instagram,
+  computers/phones, report-vs-system — «mostly illegal, too harsh, I'd be responsible»), no KPI, no minus. Admin Bot
+  `/haftalik`: 🧪 trial (the owner's own report) / ▶️ plan roles (`ROLE_MAP`, never the Director) / ⏸. Don't add the
+  monitoring back. **No pictures in the morning** (the Boss, 21.12): `MORNING_PICTURES=false` → briefs as text, no
+  report table at 08:00 (/hisobotlar still draws it).
 - **Database review** (2026-10-17, `agents/db-review/`, `docs/agent-specs/24-db-review.md`, Admin Bot `/baza`): the bot's own
   tables only, safe UPDATE fixes, counts to IT. **Report calendar**: the Director's `/hisobotlar` (PNG).
 - IT's technical report (`agents/tech-report/`, last in the 08:00 job, Admin Bot `/texnik`): connections,

@@ -136,6 +136,7 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
+- 2026-12-21 (2): the plan's questions are asked with the daily report (answer added to it); MORNING_PICTURES=false — 08:00 briefs as text, no report table in the morning.
 - 2026-12-21: work-focus questions from the Boss's 7-day plan (spec 41) — 3 a day, no monitoring, no KPI; Admin Bot /haftalik 🧪 trial to the owner / ▶️ / ⏸ (off until switched).
 - 2026-12-02: OMAI roles on Admin Bot /xodimlar (🏬 OMAI); OMAI reads people via omai_feed.people() — no OMAI logins / web admin.
 - 2026-11-12: daily reports — the right day for a report typed while a morning question waits, absence notes as explanation cards (⬜ Сабабли), ↩️ move a late report to today, the work AI never parrots; the report-outside-the-ask crash (since 26.10) fixed.

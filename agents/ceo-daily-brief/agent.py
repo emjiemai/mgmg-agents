@@ -1019,7 +1019,7 @@ async def run(dry_run: bool = False) -> int:
     # The picture (2026-10-05): the same brief as one designed image; the
     # text is the fallback when it can't be drawn, and is what's stored.
     picture: bytes | None = None
-    if not message.startswith("🔴"):
+    if not message.startswith("🔴") and settings.morning_pictures:  # 21.12: text unless MORNING_PICTURES=true
         try:
             from integrations.reports import render as reports
 

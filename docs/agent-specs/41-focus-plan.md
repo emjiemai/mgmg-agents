@@ -10,24 +10,39 @@ harsh, and whoever builds it answers for it.
 
 ## What it does (`integrations/org_bot/focus_plan.py`)
 
-- **3 questions a day**, word for word from the plan, between 08:00 and 18:00: customers, orders, service, prices, payments and
-  the week's plan (`PLAN`, 21 slots). Each message is the question and the plan's «Вазифа ва текширув» line as
-  «Кейинги қадам», with one button **✅ Қилдим**. A reply to the message is kept as the answer (`focus_sent.answer`,
-  ≤ 1000 characters) and answered «Раҳмат, ёзиб қўйдим».
-- **Sent at its time** by the API's 5-minute round. If a restart delays it, it can still go up to 30 minutes late;
-  after that it is skipped. Never at night.
+**Second version, same day (the owner):** the questions are no longer sent at their times. They are asked **with the
+daily report**.
+
+- When a person's report for today is saved (`ops_manager._save_daily_report`), the bot sends ONE message with
+  today's question(s) for their role (`questions_for`, max 2 a day for a seller). Each question has the plan's
+  «Вазифа ва текширув» line as «Кейинги қадам».
+- The questions are word for word from the plan (`PLAN`, 21 rows, 3 a day): customers, orders, service, prices,
+  payments, the week's plan. One change: «09:00 гача» was dropped from one step, because reports come after 14:00.
+- Asked once a day. If the vague-report follow-up question was asked, the plan's question is skipped (one question at
+  a time). When the report was saved quietly (a held draft, a tap), the question follows 2 seconds after the bot's line.
+- **The answer** is a reply to that message, or the next plain message within 30 minutes (not a question with «?»,
+  not a command). It is added to the same report as «Савол: … / Жавоб: …» (`report_addition`), so whoever reads the
+  report sees it. The person gets «раҳмат каттакон, жавобингизни ҳисоботингизга қўшиб қўйдим».
 - **Left out on purpose:** breaks, «every 5 minutes», cameras, phones / computers, YouTube / Instagram, report vs
-  system checks, blame words, and everything after 19:00.
-- **No control:** no KPI, no minus, no «бажарилмади», nothing goes to the Director or a manager. An unanswered
-  question is simply left. Logs keep counts only.
-- Nobody gets a question on a day off (/dam), an excused day, outside their working week (`kpi.works_on`), when
-  they have blocked the bot, or while the bots are frozen.
+  system checks, blame words.
+- **No control:** no KPI, no minus, no «бажарилмади». An unanswered question is simply left. Logs keep counts only.
+- The Garmin manager sends no daily report, so the managers' questions (Менежер, Сотув раҳбари, Бўлим бошлиқлари) are
+  not asked for now.
+
+## No pictures in the morning (the Boss, 2026-12-21)
+
+`MORNING_PICTURES` (default **false**):
+
+- The Director's 08:00 brief and the Garmin manager's brief go as their text version.
+- The report table (`hisobotlar.png`) is left out of the Boss's morning package and the Garmin manager's morning.
+
+`/hisobotlar` on request still draws the table. `MORNING_PICTURES=true` brings the pictures back.
 
 ## Switch: Admin Bot `/haftalik`
 
 The command shows the state, today's three questions (with counts sent / answered) and the role table. Buttons:
 
-- 🧪 **Синов (фақат менга)**: every question goes only to the admin's own OPS Manager account, with a line
+- 🧪 **Синов (фақат менга)**: only the admin's own report gets the questions, all of today's, each with
   «режада: <role> → <our roles>». This is the experiment the owner asked for.
 - ▶️ **Ҳаммага**: to the plan's roles. The Director is told once.
 - ⏸ **Тўхтатиш**: off. With no row in `focus_switch`, it is off.
@@ -49,7 +64,7 @@ The Director (`operatsion_direktor`) is never asked.
 ## Tables
 
 - `focus_switch`: the mode and, for a trial, the employee.
-- `focus_sent`: one row per question per person. Columns: `day`, `slot`, `message_id`, `done`, `answer`,
-  `answered_at`. Unique on (day, slot, employee_id), so a slot goes once.
+- `focus_sent`: one row per question asked. Columns: `day`, `slot`, `report_id`, `message_id`, `answer`,
+  `answered_at`. Unique on (day, slot, employee_id), so a question is asked once a day.
 
 Tests: selfcheck `test_focus_plan_1221`.

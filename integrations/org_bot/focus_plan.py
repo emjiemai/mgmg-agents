@@ -7,14 +7,16 @@ for it): three questions a day about customers, orders, service and the week's p
 document. Left out on purpose: breaks, distraction, cameras, phones / computers, «every 5 minutes», «who is on a
 break», report-vs-system checks, anything asked after 19:00.
 
-How it works (the API's 5-minute round, ``tick``):
-  * Each slot goes at its time (up to 30 minutes late after a restart; later it is skipped, never sent at night).
-  * **Trial** (Admin Bot /haftalik → 🧪): every slot goes only to the owner's own OPS Manager account, with a line
-    saying whom it would reach. **Live** (▶️): to the active people whose role the plan's role maps to (``ROLE_MAP``,
-    approved by the owner) and who work that day. The Director is never asked. No row in ``focus_switch`` = off.
-  * One button, «✅ Қилдим»; a reply to the message is kept as the answer (``focus_sent``), answered with thanks.
-    **No KPI, no «missed», no minus, nothing sent to the Director or a manager** — an unanswered question is just
-    left. Nobody on a day off (/dam), an excused day, outside their working week, or while the bots are frozen.
+How it works (2026-12-21, second version — the owner: «put it in hisobotlar»):
+  * **Asked with the daily report.** When a person's report for today is saved, the bot asks today's question(s) for
+    their role in ONE message (question + the plan's next step). Their reply — or the next plain message within 30
+    minutes — is added to that report («Савол: … / Жавоб: …»), so whoever reads the report sees it. Asked once a day;
+    not when the one follow-up question on a vague report is open (one question at a time).
+  * **Trial** (Admin Bot /haftalik → 🧪): only the owner's own report gets them — all of today's questions, each with
+    the role it is meant for. **Live** (▶️): everyone whose role the plan's role maps to (``ROLE_MAP``, approved by the
+    owner). The Director is never asked; the Garmin manager sends no report, so the managers' rows wait. No row in
+    ``focus_switch`` = off.
+  * **No KPI, no minus, no «missed»**; an unanswered question is just left.
 Polite «сиз», Uzbek Cyrillic; logs keep counts only, never the answer text.
 """
 
@@ -22,23 +24,21 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timezone
 from typing import Any
 
 from integrations.common.config import settings
 from integrations.common.db import execute, fetch_all, fetch_one, log_action
 from integrations.common.logging_setup import setup_logging
 from integrations.common.timeutil import today_local
-from integrations.org_bot import kpi
 from integrations.telegram.bot import TelegramBot, TelegramError, escape
 
 AGENT = "focus-plan"
 log = setup_logging(AGENT)
 
-PREFIX = "fq"          # fq:<focus_sent id>:d — «✅ Қилдим»
 SWITCH_PREFIX = "fqs"  # fqs:trial / fqs:live / fqs:off (Admin Bot /haftalik)
 COMMANDS = ("/haftalik", "/ҳафталик")
-LATE_MINUTES = 30      # a slot missed by a restart still goes this long after its time
+QUICK_MINUTES = 30     # a plain message this soon after the question is its answer (a reply counts any time today)
 ANSWER_CHARS = 1000
 
 WEEKDAYS = ("Душанба", "Сешанба", "Чоршанба", "Пайшанба", "Жума", "Шанба", "Якшанба")
@@ -81,12 +81,12 @@ def _s(weekday: int, hm: str, role: str, question: str, step: str) -> Slot:
     return Slot(weekday, time(int(h), int(m)), role, question, step)
 
 
-# Three a day, word for word from the plan (morning, midday, afternoon), all before 19:00.
+# Three a day, word for word from the plan (its times only order them now: they are asked with the report).
 PLAN: tuple[Slot, ...] = (
     _s(0, "08:15", "Бўлим бошлиқлари", "Ўтган ҳафта қайси режа бажарилмади?",
        "Учта устувор вазифа танланг. Ҳар бирига масъул ва аниқ мақсад белгиланг."),
     _s(0, "08:30", "Ҳар бир сотувчи", "Бугун қайси икки мижоз буюртма бериши мумкин? Қандай ёрдам керак?",
-       "09:00 гача сумма, қарор қабул қилувчи шахс ва қўнғироқ вақтини ёзинг."),
+       "Сумма, қарор қабул қилувчи шахс ва қўнғироқ вақтини ёзинг."),  # plan: «09:00 гача …» — asked after 14:00
     _s(0, "16:30", "Ҳар бир сотувчи", "Икки қўнғироқдан кейин нима ўзгарди?",
        "Мижоз жавобини ёзинг. Иш силжимаса, бирга қўнғироқ қилишни таклиф этинг."),
     _s(1, "08:30", "Ҳар бир сотувчи", "Қайси эски таклифга ҳозир қайтиш керак? Нега?",
@@ -135,15 +135,9 @@ def slots_for(day: date) -> list[Slot]:
     return sorted((s for s in PLAN if s.weekday == day.weekday()), key=lambda s: s.at)
 
 
-def due(now: datetime) -> list[Slot]:
-    """The slots whose time has come in the last ``LATE_MINUTES`` (the 5-minute round sends each once)."""
-    t = now.time().replace(tzinfo=None)
-    out = []
-    for slot in slots_for(now.date()):
-        start = datetime.combine(now.date(), slot.at)
-        if start.time() <= t < (start + timedelta(minutes=LATE_MINUTES)).time():
-            out.append(slot)
-    return out
+def questions_for(role: str, day: date, *, trial: bool) -> list[Slot]:
+    """Today's questions for a role (trial: all of today's, to see them)."""
+    return [x for x in slots_for(day) if trial or role in ROLE_MAP.get(x.role, ())]
 
 
 def role_labels(plan_role: str) -> str:
@@ -152,17 +146,24 @@ def role_labels(plan_role: str) -> str:
     return ", ".join(ROLE_LABELS.get(r, r) for r in ROLE_MAP.get(plan_role, ()))
 
 
-def message(slot: Slot, *, trial: bool) -> str:
-    lines = [f"🎯 <b>{WEEKDAYS[slot.weekday]} · {THEMES[slot.weekday]}</b>", "",
-             f"<b>{escape(slot.question)}</b>", "", f"Кейинги қадам: {escape(slot.step)}", "",
-             "<i>Хоҳласангиз, шу хабарга жавоб (reply) қилиб ёзинг.</i>"]
-    if trial:
-        lines += ["", f"🧪 Синов · режада: {escape(slot.role)} → {escape(role_labels(slot.role) or '—')}"]
+def message(slots: list[Slot], *, trial: bool) -> str:
+    """One message after the report: the question(s), each with the plan's next step."""
+    day = slots[0].weekday
+    lines = [f"📝 <b>Ҳисоботингизга битта савол</b> · {WEEKDAYS[day]} — {THEMES[day]}" if len(slots) == 1
+             else f"📝 <b>Ҳисоботингизга саволлар</b> · {WEEKDAYS[day]} — {THEMES[day]}"]
+    for i, x in enumerate(slots, 1):
+        number = f"{i}. " if len(slots) > 1 else ""
+        lines += ["", f"<b>{number}{escape(x.question)}</b>", f"Кейинги қадам: {escape(x.step)}"]
+        if trial:
+            lines.append(f"🧪 режада: {escape(x.role)} → {escape(role_labels(x.role) or '—')}")
+    lines += ["", "<i>Жавобингизни шу хабарга жавоб қилиб ёзинг — ҳисоботингизга қўшиб қўяман.</i>"]
     return "\n".join(lines)
 
 
-def keyboard(sent_id: Any) -> dict[str, Any]:
-    return {"inline_keyboard": [[{"text": "✅ Қилдим", "callback_data": f"{PREFIX}:{sent_id}:d"}]]}
+def report_addition(slots: list[Slot], answer: str) -> str:
+    """What is added to the report: the question(s) and the answer."""
+    asked = " / ".join(x.question for x in slots)
+    return f"\n\nСавол: {asked}\nЖавоб: {answer}"
 
 
 def switch_buttons(mode: str | None) -> dict[str, Any]:
@@ -179,15 +180,16 @@ def switch_buttons(mode: str | None) -> dict[str, Any]:
 def overview(mode: str | None, day: date, answered: dict[str, tuple[int, int]]) -> str:
     """Admin Bot /haftalik: state, today's questions, the role table (no answers, no names)."""
     state = {"trial": "🧪 Синов — фақат сизга", "live": "▶️ Ёқилган — режадаги лавозимларга"}.get(mode or "", "⏸ Ўчиқ")
-    lines = ["🎯 <b>Ишга эътибор саволлари</b> (Раҳбарнинг 7 кунлик режасидан)", f"Ҳолат: {state}", "",
+    lines = ["🎯 <b>Ҳисоботдаги саволлар</b> (Раҳбарнинг 7 кунлик режасидан)", f"Ҳолат: {state}", "",
              f"<b>Бугун · {WEEKDAYS[day.weekday()]}</b>"]
     for s in slots_for(day):
         sent, done = answered.get(s.key, (0, 0))
-        tail = f" — юборилди {sent}, жавоб {done}" if sent else ""
-        lines.append(f"• {s.at:%H:%M} {escape(s.role)}: {escape(s.question)}{tail}")
+        tail = f" — сўралди {sent}, жавоб {done}" if sent else ""
+        lines.append(f"• {escape(s.role)}: {escape(s.question)}{tail}")
     lines += ["", "<b>Режадаги лавозим → бизда</b>"]
     lines += [f"• {escape(k)} → {escape(role_labels(k))}" for k in ROLE_MAP]
-    lines += ["", "Кунига 3 та савол, 19:00 гача. KPI, жарима, «бажарилмади» йўқ; жавоблар Директорга юборилмайди.",
+    lines += ["", "Ҳисобот юборилганда сўралади (кунига бир марта), жавоб ўша ҳисоботга қўшилади. KPI, жарима, «бажарилмади» йўқ.",
+              "Garmin менежер ҳисобот бермайди — менежер саволлари ҳозирча сўралмайди.",
               "Танаффус, камера, телефон / компьютер кузатуви режадан олиб ташланган."]
     return "\n".join(lines)
 
@@ -215,29 +217,16 @@ async def set_switch(mode: str | None, employee_id: Any, by: str, run_id: uuid.U
 
         for boss in await store.active_employees_by_role(DIRECTOR_ROLE):
             try:
-                await _send(boss["telegram_user_id"], "🎯 7 кунлик режадаги ишга оид саволлар (кунига 3 та) ходимларга "
-                            "юборила бошлади. Танаффус ва кузатув қисмлари киритилмади.", run_id)
+                await _send(boss["telegram_user_id"], "📝 7 кунлик режадаги ишга оид саволлар энди ходимлардан кунлик ҳисобот "
+                            "билан бирга сўралади. Танаффус ва кузатув қисмлари киритилмади.", run_id)
             except TelegramError as exc:
                 log.warning("Director not told about focus questions: {}", type(exc).__name__)
 
 
 async def today_counts(day: date) -> dict[str, tuple[int, int]]:
-    rows = await fetch_all("""SELECT slot, count(*) AS sent, count(*) FILTER (WHERE done OR answer IS NOT NULL) AS done
+    rows = await fetch_all("""SELECT slot, count(*) AS sent, count(*) FILTER (WHERE answer IS NOT NULL) AS done
                               FROM focus_sent WHERE day = %s GROUP BY slot""", (day,))
     return {r["slot"]: (r["sent"], r["done"]) for r in rows}
-
-
-async def recipients(slot: Slot, day: date, sw: dict[str, Any]) -> list[dict[str, Any]]:
-    if sw["mode"] == "trial":
-        me = await fetch_one("SELECT * FROM employees WHERE id = %s AND status = 'active'", (sw["employee_id"],))
-        return [me] if me else []
-    roles = list(ROLE_MAP.get(slot.role, ()))
-    if not roles:
-        return []
-    rows = await fetch_all(
-        """SELECT e.* FROM employees e WHERE e.status = 'active' AND e.role = ANY(%s) AND e.bot_blocked_at IS NULL
-             AND NOT EXISTS (SELECT 1 FROM excused_days x WHERE x.employee_id = e.id AND x.day = %s)""", (roles, day))
-    return [e for e in rows if kpi.works_on(e, day)]
 
 
 # ---------------------------------------------------------------------------------------------------- telegram
@@ -247,81 +236,78 @@ def _bot(run_id: uuid.UUID | None) -> TelegramBot:
     return TelegramBot(agent=AGENT, run_id=run_id, bot_token=settings.ops_manager_bot_telegram_bot_token.get_secret_value())
 
 
-async def _send(chat_id: int, text: str, run_id: uuid.UUID, keyboard_: dict[str, Any] | None = None,
-                reply_to: int | None = None) -> int | None:
+async def _send(chat_id: int, text: str, run_id: uuid.UUID, reply_to: int | None = None) -> int | None:
     async with _bot(run_id) as bot:
-        ids = await bot.send_message(text, chat_id=str(chat_id), reply_markup=keyboard_, reply_to_message_id=reply_to)
+        ids = await bot.send_message(text, chat_id=str(chat_id), reply_to_message_id=reply_to)
     return ids[-1] if ids else None
 
 
-async def tick(now: datetime) -> int:
-    """The API's 5-minute round: send the slots that are due, each once per person. Returns how many went."""
+async def ask_after_report(employee: dict[str, Any], report: dict[str, Any], run_id: uuid.UUID) -> str | None:
+    """Right after today's report is saved: today's question(s) for the person's role, once a day. None = nothing asked."""
     if settings.bots_frozen:
-        return 0
-    sw = await switch()
-    if not sw:
-        return 0
-    from integrations.org_bot import store
-
-    day = now.date()
-    if await store.is_day_off(day):
-        return 0
-    run_id, sent = uuid.uuid4(), 0
-    for slot in due(now):
-        for person in await recipients(slot, day, sw):
-            row = await fetch_one("""INSERT INTO focus_sent (day, slot, employee_id) VALUES (%s, %s, %s)
-                                     ON CONFLICT DO NOTHING RETURNING id""", (day, slot.key, person["id"]))
-            if row is None:
-                continue  # already sent (another round / another instance)
-            try:
-                message_id = await _send(person["telegram_user_id"], message(slot, trial=sw["mode"] == "trial"),
-                                         run_id, keyboard(row["id"]))
-            except TelegramError as exc:
-                log.warning("Focus question not delivered: {}", type(exc).__name__)
-                continue
-            await execute("UPDATE focus_sent SET message_id = %s WHERE id = %s", (message_id, row["id"]))
-            sent += 1
-    if sent:
-        await log_action(agent=AGENT, action="questions_sent", target_system="telegram", status="success",
-                         run_id=run_id, mode="write", payload={"count": sent})
-    return sent
-
-
-async def handle_callback(prefix: str, rest: str, callback: dict[str, Any], run_id: uuid.UUID) -> str | None:
-    """«✅ Қилдим» on a question (OPS Manager Bot)."""
-    if prefix != PREFIX:
         return None
-    sent_id = rest.split(":", 1)[0]
-    clicker = (callback.get("from") or {}).get("id")
-    row = await fetch_one("""UPDATE focus_sent f SET done = TRUE, answered_at = coalesce(f.answered_at, now())
-                             FROM employees e WHERE f.id::text = %s AND e.id = f.employee_id AND e.telegram_user_id = %s
-                             RETURNING f.id""", (sent_id, clicker))
-    async with _bot(run_id) as bot:
-        await bot._answer_callback(callback.get("id", ""), "Раҳмат!" if row else "Топилмади")  # noqa: SLF001
-        msg = callback.get("message") or {}
-        if row and msg:
-            await bot._edit_message(  # noqa: SLF001 — same-package reuse of a generic edit helper
-                chat_id=str(msg["chat"]["id"]), message_id=msg["message_id"],
-                text=escape(msg.get("text") or "🎯") + "\n\n✅ Қилдим", reply_markup={"inline_keyboard": []})
-    return "focus_done" if row else "focus_unknown"
+    try:
+        sw = await switch()
+        if not sw:
+            return None
+        trial = sw["mode"] == "trial"
+        if trial and str(sw.get("employee_id")) != str(employee["id"]):
+            return None
+        day = report.get("report_date") or today_local()
+        slots = questions_for(employee.get("role") or "", day, trial=trial)
+        if not slots:
+            return None
+        keys = [x.key for x in slots]
+        rows = await fetch_all("""INSERT INTO focus_sent (day, slot, employee_id, report_id)
+                                  SELECT %s, k, %s, %s FROM unnest(%s::text[]) AS k
+                                  ON CONFLICT DO NOTHING RETURNING id""", (day, employee["id"], report["id"], keys))
+        if len(rows) != len(keys):
+            return None  # asked already today (another delivery got here first)
+        message_id = await _send(employee["telegram_user_id"], message(slots, trial=trial), run_id)
+        await execute("UPDATE focus_sent SET message_id = %s WHERE id = ANY(%s)", (message_id, [r["id"] for r in rows]))
+    except Exception as exc:  # noqa: BLE001 — the report itself is saved; the question is a bonus
+        log.warning("Focus question not asked: {}", type(exc).__name__)
+        return None
+    await log_action(agent=AGENT, action="asked_with_report", target_system="telegram", status="success",
+                     run_id=run_id, mode="notify", payload={"questions": len(slots), "trial": trial})
+    return "focus_asked"
 
 
 async def take_message(employee: dict[str, Any], message_: dict[str, Any], run_id: uuid.UUID) -> str | None:
-    """A reply to one of today's or yesterday's questions is its answer; anything else goes on to the usual flow."""
-    replied = (message_.get("reply_to_message") or {}).get("message_id")
+    """The answer: a reply to today's question, or the next plain message within ``QUICK_MINUTES`` (not a question,
+    not a command). It is added to that day's report. None = not an answer; the usual flow goes on."""
     text = (message_.get("text") or "").strip()
-    if not replied or not text or text.startswith("/"):
+    if not text or text.startswith("/"):
         return None
+    replied = (message_.get("reply_to_message") or {}).get("message_id")
     try:
-        row = await fetch_one("""UPDATE focus_sent SET answer = %s, answered_at = now()
-                                 WHERE employee_id = %s AND message_id = %s AND day >= %s RETURNING id""",
-                              (text[:ANSWER_CHARS], employee["id"], replied, today_local() - timedelta(days=1)))
+        rows = await fetch_all("""SELECT * FROM focus_sent WHERE employee_id = %s AND day = %s AND answer IS NULL
+                                    AND message_id IS NOT NULL ORDER BY slot""", (employee["id"], today_local()))
     except Exception as exc:  # noqa: BLE001 — the message goes on to the usual flow
-        log.warning("Focus answer not saved: {}", type(exc).__name__)
+        log.warning("Focus question state not read: {}", type(exc).__name__)
         return None
-    if row is None:
+    if not rows:
         return None
-    await _send(employee["telegram_user_id"], "Раҳмат, ёзиб қўйдим.", run_id, reply_to=message_.get("message_id"))
-    await log_action(agent=AGENT, action="answer_saved", target_system="postgres", status="success", run_id=run_id,
-                     mode="write", payload={"chars": len(text)})
+    is_reply = bool(replied) and replied == rows[0]["message_id"]
+    if replied and not is_reply:
+        return None  # a reply to something else (a task card, the report ask) is that
+    quick = (datetime.now(timezone.utc) - rows[0]["sent_at"]).total_seconds() <= QUICK_MINUTES * 60
+    if not is_reply and (not quick or "?" in text):
+        return None
+    by_key = {x.key: x for x in PLAN}
+    slots = [by_key[r["slot"]] for r in rows if r["slot"] in by_key]
+    answer = text[:ANSWER_CHARS]
+    done = await fetch_all("UPDATE focus_sent SET answer = %s, answered_at = now() WHERE id = ANY(%s) AND answer IS NULL "
+                           "RETURNING id", (answer, [r["id"] for r in rows]))
+    if not done:
+        return None
+    if rows[0].get("report_id"):
+        await execute("UPDATE daily_reports SET content = COALESCE(content, '') || %s WHERE id = %s",
+                      (report_addition(slots, answer), rows[0]["report_id"]))
+    from integrations.org_bot.tone import casual
+
+    await _send(employee["telegram_user_id"], casual("раҳмат каттакон, жавобингизни ҳисоботингизга қўшиб қўйдим"),
+                run_id, reply_to=message_.get("message_id"))
+    await log_action(agent=AGENT, action="answer_added", target_system="postgres", status="success", run_id=run_id,
+                     mode="write", payload={"chars": len(answer)})
     return "focus_answer"

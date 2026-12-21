@@ -523,10 +523,11 @@ async def build(run_id: uuid.UUID) -> tuple[tuple[bytes | None, str] | None, lis
     staff = [e for e in people if e.get("role") != DIRECTOR_ROLE]
     counts: dict[str, Any] = {"parts": [], "failed": []}
     calendar = None
-    try:
-        png, view = await report_calendar.picture(day=yesterday)
-        calendar = (png, report_calendar.caption(view) if png is not None else report_calendar.text_fallback(view))
-        counts["parts"].append("calendar")
+    try:  # 21.12, the Boss: no report table in the morning unless MORNING_PICTURES=true (/hisobotlar still draws it)
+        if settings.morning_pictures:
+            png, view = await report_calendar.picture(day=yesterday)
+            calendar = (png, report_calendar.caption(view) if png is not None else report_calendar.text_fallback(view))
+            counts["parts"].append("calendar")
     except Exception as exc:  # noqa: BLE001 — the other parts still go
         log.error("Digest calendar failed: {}", type(exc).__name__)
         counts["failed"].append("calendar")

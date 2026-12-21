@@ -1557,8 +1557,9 @@ CREATE TABLE IF NOT EXISTS duty_runs (
     at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (day, kind)
 );
--- Work-focus questions from the Boss's 7-day plan (focus_plan.py, 2026-12-21): no row = off; 'trial' = only to
--- employee_id (the owner); 'live' = to the plan's roles. One row per question sent; the answer is the person's reply.
+-- Work-focus questions from the Boss's 7-day plan (focus_plan.py, 2026-12-21), asked with the daily report: no row =
+-- off; 'trial' = only employee_id (the owner); 'live' = the plan's roles. One row per question asked; the answer is
+-- added to the report (report_id).
 CREATE TABLE IF NOT EXISTS focus_switch (
     id           BOOLEAN      PRIMARY KEY DEFAULT TRUE CHECK (id),
     mode         TEXT         NOT NULL CHECK (mode IN ('trial', 'live')),
@@ -1578,6 +1579,7 @@ CREATE TABLE IF NOT EXISTS focus_sent (
     sent_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
     UNIQUE (day, slot, employee_id)
 );
+ALTER TABLE focus_sent ADD COLUMN IF NOT EXISTS report_id UUID REFERENCES daily_reports(id) ON DELETE SET NULL;
 CREATE TABLE IF NOT EXISTS duty_switch (
     id       BOOLEAN      PRIMARY KEY DEFAULT TRUE CHECK (id),
     enabled  BOOLEAN      NOT NULL,
