@@ -431,6 +431,13 @@ async def _handle_callback(callback: dict[str, Any], run_id: uuid.UUID, backgrou
     if review_outcome is not None:
         return review_outcome
 
+    # «✅ Қилдим» on a work-focus question from the 7-day plan (focus_plan.py, 2026-12-21).
+    from integrations.org_bot import focus_plan
+
+    focus_outcome = await focus_plan.handle_callback(prefix, rest, callback, run_id)
+    if focus_outcome is not None:
+        return focus_outcome
+
     # Daily tasks from the register: ✅ / ⛔ / 👎 and the Director's ⏸ / ▶️ (duty_tasks.py, 2026-11-02).
     duty_outcome = await duty_tasks.handle_callback(prefix, rest, callback, run_id)
     if duty_outcome is not None:
@@ -2509,6 +2516,12 @@ async def _handle_employee_message(
     lead_answer = await lead_tracker.take_message(employee, message, run_id)
     if lead_answer is not None:
         return lead_answer
+    # A reply to a work-focus question is its answer (focus_plan.py, 2026-12-21) — only a reply, never a plain message.
+    from integrations.org_bot import focus_plan
+
+    focus_answer = await focus_plan.take_message(employee, message, run_id)
+    if focus_answer is not None:
+        return focus_answer
     # After ✅ / ⛔ on a daily duty: the number done, or why not (duty_tasks.py, 2026-11-02).
     duty_answer = await duty_tasks.take_message(employee, message, run_id)
     if duty_answer is not None:

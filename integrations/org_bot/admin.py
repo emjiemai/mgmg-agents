@@ -266,6 +266,8 @@ async def handle_admin_message(message: dict[str, Any], run_id: uuid.UUID) -> st
         if outcome == "duty_test_nothing":
             await tell_admin("🧪 Бугун сизга реестрдан вазифа тушмади (реестрда вазифангиз йўқ ёки бугун иш куни эмас).", run_id)
         return outcome
+    if text.split()[:1] and text.split()[0] in ("/haftalik", "/ҳафталик"):  # 7-day plan's focus questions (21.12)
+        return await _show_focus_plan(run_id)
     if text in DUTIES_COMMANDS:
         from integrations.org_bot import duties, duty_tasks
 
@@ -1280,6 +1282,43 @@ async def _edit(callback: dict[str, Any], text: str, keyboard: dict[str, Any], r
         )
 
 
+async def _show_focus_plan(run_id: uuid.UUID) -> str:
+    """/haftalik: state, today's three questions, the plan's roles → ours, and 🧪 / ▶️ / ⏸ (no answers, no names)."""
+    from integrations.common.timeutil import today_local
+    from integrations.org_bot import focus_plan
+
+    sw = await focus_plan.switch()
+    mode = sw["mode"] if sw else None
+    day = today_local()
+    text = focus_plan.overview(mode, day, await focus_plan.today_counts(day))
+    async with TelegramBot(agent=AGENT, run_id=run_id, bot_token=settings.admin_bot_telegram_bot_token.get_secret_value(),
+                           default_chat_id=settings.admin_bot_telegram_chat_id) as bot:
+        await bot.send_message(text, reply_markup=focus_plan.switch_buttons(mode))
+    return "focus_plan_shown"
+
+
+async def _set_focus_plan(target: str, clicker: dict[str, Any], query_id: str, decided_by: str,
+                          callback: dict[str, Any], run_id: uuid.UUID) -> str:
+    """🧪 trial = only the admin's own OPS Manager account; ▶️ live = the plan's roles; ⏸ off."""
+    from integrations.org_bot import focus_plan
+
+    me = None
+    if target == "trial":
+        me = await store.get_employee_by_telegram_id(clicker.get("id"))
+        if not me or me.get("status") != "active":
+            await _answer(query_id, "Аввал OPS Manager ботида рўйхатдан ўтинг")
+            return "focus_trial_no_employee"
+    mode = target if target in ("trial", "live") else None
+    await focus_plan.set_switch(mode, me["id"] if me else None, decided_by, run_id)
+    await _answer(query_id, {"trial": "🧪 Синов ёқилди", "live": "▶️ Ёқилди"}.get(target, "⏸ Тўхтатилди"))
+    from integrations.common.timeutil import today_local
+
+    day = today_local()
+    await _edit(callback, focus_plan.overview(mode, day, await focus_plan.today_counts(day)),
+                focus_plan.switch_buttons(mode), run_id)
+    return f"focus_{target}"
+
+
 async def tell_admin(text: str, run_id: uuid.UUID) -> None:
     """A short notice to the admin in Admin Bot (no figures)."""
     async with TelegramBot(
@@ -1641,6 +1680,9 @@ async def handle_admin_callback(callback: dict[str, Any], run_id: uuid.UUID) -> 
                     f"• Қолди: {done['rows']} та, янгиси тепада, № рақамлари билан\n• B2B'га берилганлар яшил: {done['marked']} та",
                     {"inline_keyboard": []}, run_id)
         return "lead_sheet_archived"
+
+    if action == "fqs":  # /haftalik: the 7-day plan's focus questions 🧪 / ▶️ / ⏸ (focus_plan.py, 2026-12-21)
+        return await _set_focus_plan(target_id, clicker, query_id, decided_by, callback, run_id)
 
     if action == "dsw":  # /vazifalar: the daily cards from the register ⏸ / ▶️ (duty_tasks.py, 2026-11-02)
         from integrations.org_bot import duty_tasks

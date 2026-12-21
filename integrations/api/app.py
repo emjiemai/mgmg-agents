@@ -149,6 +149,13 @@ async def _report_close_loop() -> None:
             await duty_tasks.tick(now_local())
         except Exception as exc:  # noqa: BLE001 — the next round tries again
             log.error("Daily duty tasks failed: {}", type(exc).__name__)
+        try:  # the work-focus questions from the Boss's 7-day plan, at their times (focus_plan.py, 21.12) — when on
+            from integrations.common.timeutil import now_local
+            from integrations.org_bot import focus_plan
+
+            await focus_plan.tick(now_local())
+        except Exception as exc:  # noqa: BLE001 — the next round (within 30 minutes of the slot) tries again
+            log.error("Focus questions failed: {}", type(exc).__name__)
         try:  # hourly: SAP invoice lines kept for plan vs fact; Fridays 16:30 the review (plan_facts.py, duty_review.py)
             from integrations.common.timeutil import now_local
             from integrations.org_bot import duty_review, plan_facts
