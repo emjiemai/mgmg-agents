@@ -229,8 +229,8 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
 
 
 async def pending(warehouses: list[str], from_day: date) -> list[Line]:
-    """Lines into the shops' warehouses that aren't in MG yet. Documents MG itself made in SAP («MG-…», «MG #…») never
-    count; a line being sent stays in the list even if SAP cancelled it meanwhile (its answer has to be settled)."""
+    """Lines into the shops' warehouses that aren't in MG yet. Documents MG itself made in SAP («MG-…», «MG #…»,
+    «EMG pos #…» since 22.12) never count; a line being sent stays in the list even if SAP cancelled it meanwhile (its answer has to be settled)."""
     from integrations.common.db import fetch_all
 
     rows = await fetch_all(
@@ -239,7 +239,7 @@ async def pending(warehouses: list[str], from_day: date) -> list[Line]:
         "LEFT JOIN mg_stock_in i ON (i.kind, i.doc_entry, i.line_num) = (m.kind, m.doc_entry, m.line_num) "
         "WHERE m.kind = ANY(%s) AND m.to_whs = ANY(%s) AND m.quantity > 0 AND m.item_code IS NOT NULL "
         "AND (i.state = 'sending' OR (NOT m.cancelled AND m.doc_date >= %s AND (i.state IS NULL OR i.state = 'held') "
-        "AND coalesce(m.comments, '') !~ '^MG( #|-)')) "
+        "AND coalesce(m.comments, '') !~ '^(MG( #|-)|EMG pos #)')) "
         "ORDER BY m.doc_date, m.doc_entry, m.line_num", (list(KINDS), warehouses, from_day))
     return [Line(r["kind"], r["doc_entry"], r["line_num"], r["doc_num"], r["doc_date"], r["item_code"],
                  r["item_name"] or r["item_code"], float(r["quantity"]), r["to_whs"], r["from_whs"], r["state"], r["reason"],

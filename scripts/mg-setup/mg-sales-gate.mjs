@@ -9,6 +9,8 @@
 // accounting opens it in SAP, checks it and presses Add. It never adds a real document, a payment, a customer or a product.
 // Nothing about VAT is set: accounting does that in SAP.
 // Before each draft SAP is searched for the same receipt number, so one receipt never becomes two documents.
+// Goods that come back in MG: while that sale is still a draft in SAP, exactly as this program made it, the draft is deleted and a new one
+// is made with what the customer kept. A draft a person has changed, and any real document, is never touched.
 // The SAP login is typed by you, not shown, not saved: after a restart it is asked again.
 import https from 'node:https';
 import { existsSync, readFileSync } from 'node:fs';
@@ -37,16 +39,17 @@ rl.on('SIGINT', () => process.emit('SIGINT'));
 const write = rl._writeToOutput?.bind(rl); if (write) rl._writeToOutput = (s) => { if (!hide) write(s); };
 const ask = async (q, secret = false) => { process.stdout.write(q); hide = secret; const a = await new Promise((r) => (lines.length ? r(lines.shift()) : waiting.push(r))); hide = false; if (secret) process.stdout.write('\n'); return a.trim(); };
 
-// ---- SAP. The only things ever sent with POST: Login, Logout, Drafts.
+// ---- SAP. The only things ever sent with POST: Login, Logout, Drafts. The only thing ever deleted: one draft.
 const cookies = new Map();
-const request = (method, path, body) => new Promise((done, fail) => {
-  if (method !== 'GET' && !(method === 'POST' && ['Login', 'Logout', 'Drafts'].includes(path))) return fail(new Error(`not allowed: ${method} ${path}`));
+const allowed = (method, path) => method === 'GET' || (method === 'POST' && ['Login', 'Logout', 'Drafts'].includes(path)) || (method === 'DELETE' && /^Drafts\(\d+\)$/.test(path));
+const request = (method, path, body, version) => new Promise((done, fail) => {
+  if (!allowed(method, path)) return fail(new Error(`not allowed: ${method} ${path}`));
   const data = body ? Buffer.from(JSON.stringify(body)) : null;
-  const r = https.request(`${SAP}/b1s/v1/${path}`, { method, timeout: 60000, rejectUnauthorized: !has('self-signed'), headers: { ...(cookies.size ? { cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join('; ') } : {}), ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
+  const r = https.request(`${SAP}/b1s/v1/${path}`, { method, timeout: 60000, rejectUnauthorized: !has('self-signed'), headers: { ...(cookies.size ? { cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join('; ') } : {}), ...(version ? { 'if-match': version } : {}), ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
     const parts = []; res.on('data', (d) => parts.push(d)); res.on('error', fail); res.on('end', () => {
       for (const c of res.headers['set-cookie'] ?? []) { const pair = c.split(';')[0], at = pair.indexOf('='); if (at > 0) cookies.set(pair.slice(0, at).trim(), pair.slice(at + 1).trim()); }
       const text = Buffer.concat(parts).toString('utf8'); let json = null; try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
-      done({ status: res.statusCode, json, error: String(json?.error?.message?.value ?? json?.error?.message ?? text.slice(0, 200)) });
+      done({ status: res.statusCode, json, version: res.headers.etag ?? json?.['odata.etag'], error: String(json?.error?.message?.value ?? json?.error?.message ?? text.slice(0, 200)) });
     });
   });
   r.on('timeout', () => r.destroy(new Error('no answer in 60 seconds'))); r.on('error', fail); r.end(data ?? undefined);
@@ -60,20 +63,20 @@ const login = async () => {
   stop(`SAP did not accept the login: ${r.error}\n(It wants a SAP Business One user, not a Windows / Remote Desktop one. Not tried again, so the user is not locked.)`);
 };
 // A session ends after a while: 401 means nothing was done, so the same request may go again after a new login.
-const sap = async (method, path, body) => { let r = await request(method, path, body); if (r.status === 401) { await login(); r = await request(method, path, body); } return r; };
+const sap = async (...a) => { let r = await request(...a); if (r.status === 401) { await login(); r = await request(...a); } return r; };
 
-const find = async (ref) => { // where SAP already has this receipt: a draft, or the document accounting made from it
-  for (const where of ['Drafts', ref.endsWith('-R') ? 'CreditNotes' : 'Invoices']) {
-    const r = await sap('GET', `${where}?$select=DocEntry,NumAtCard&$filter=${encodeURIComponent(`NumAtCard eq '${ref}'`)}`);
-    if (r.status !== 200 || !Array.isArray(r.json?.value)) throw new Error(`SAP could not be searched (${where}): ${r.error || r.status}`);
-    const hit = r.json.value.find((d) => d.NumAtCard === ref);
-    if (hit) return { ref, state: 'landed', doc_entry: hit.DocEntry, found_as: where };
-  }
+const real = (ref) => (ref.endsWith('-R') ? 'CreditNotes' : 'Invoices');
+const search = async (where, ref) => {
+  const r = await sap('GET', `${where}?$select=DocEntry,NumAtCard&$filter=${encodeURIComponent(`NumAtCard eq '${ref}'`)}`);
+  if (r.status !== 200 || !Array.isArray(r.json?.value)) throw new Error(`SAP could not be searched (${where}): ${r.error || r.status}`);
+  return r.json.value.filter((d) => d.NumAtCard === ref).map((d) => d.DocEntry);
+};
+const find = async (ref) => { // where SAP already has this receipt: the document accounting made from the draft, or the draft
+  for (const where of [real(ref), 'Drafts']) { const [n] = await search(where, ref); if (n != null) return { ref, state: 'landed', doc_entry: n, found_as: where }; }
   return null;
 };
 const KINDS = { invoice: ['13', 'oInvoices'], credit_note: ['14', 'oCreditNotes'] };
 const enter = async ({ ref, kind, body }) => {
-  if (!/^MG-\d{1,9}(-R)?$/.test(ref) || body?.NumAtCard !== ref || body.DocObjectCode !== KINDS[kind]?.[0] || !body.DocumentLines?.length) return { ref, state: 'failed', error: 'the document from our server is not complete' };
   const there = await find(ref); if (there) return there;
   let r; try { r = await sap('POST', 'Drafts', body); } catch (e) { const made = await find(ref); if (made) return made; throw e; } // no answer: look, never send blindly again
   if (r.status >= 500) { const made = await find(ref); if (made) return made; throw new Error(`SAP: ${r.error || r.status}`); }
@@ -82,6 +85,48 @@ const enter = async ({ ref, kind, body }) => {
   if (d.DocObjectCode != null && !KINDS[kind].includes(String(d.DocObjectCode))) stop(`SAP made draft ${d.DocEntry} (${ref}) as another kind of document (${d.DocObjectCode}). Delete that draft in SAP and tell the developer.`);
   return { ref, state: 'landed', doc_entry: d.DocEntry, found_as: 'draft' };
 };
+
+// Goods of this sale came back. body = what the customer kept, sent = what SAP was given, known = SAP had it. What is there now?
+const read = async (where, n) => { const r = await sap('GET', `${where}(${n})`); if (r.status !== 200 || !r.json?.DocumentLines) throw new Error(`SAP could not show ${where} ${n}: ${r.error || r.status}`); return r; };
+const goods = (lines, by = ['ItemCode', 'WarehouseCode']) => { const q = {}; for (const l of lines ?? []) { const k = by.map((f) => l[f]).join('|'); q[k] = (q[k] ?? 0) + Math.round(l.Quantity * 1000); } return JSON.stringify(Object.entries(q).sort()); };
+const takeOut = async (doc, again = true) => {
+  const { ref, kind, body, sent, known } = doc, byHand = { ref, state: 'by_hand' };
+  const made = await search(real(ref), ref);
+  if (made.length) { // accounting has added it: a real document is never touched
+    const docs = []; for (const n of made) docs.push((await read(real(ref), n)).json);
+    const has = goods(docs[0].DocumentLines, ['ItemCode']), same = has === goods(body.DocumentLines, ['ItemCode']);
+    if (docs.length > 1 || docs[0].Cancelled === 'tYES' || (docs[0].CancelStatus ?? 'csNo') !== 'csNo' || !(same || has === goods(sent, ['ItemCode']))) return byHand;
+    return { ref, state: 'landed', doc_entry: made[0], found_as: real(ref), same };
+  }
+  const drafts = await search('Drafts', ref);
+  if (drafts.length) {
+    const d = await read('Drafts', drafts[0]), has = goods(d.json.DocumentLines);
+    if (drafts.length > 1 || d.json.DocumentStatus === 'bost_Close' || d.json.NumAtCard !== ref || !KINDS[kind].includes(String(d.json.DocObjectCode))) return byHand;
+    if (has === goods(body.DocumentLines)) return { ref, state: 'landed', doc_entry: drafts[0], found_as: 'Drafts' };
+    if (has !== goods(sent)) return byHand;
+    let r; try { r = await sap('DELETE', `Drafts(${drafts[0]})`, null, d.version); } catch (e) { r = { status: 0, error: e.message }; }
+    if ((await search('Drafts', ref)).length) { // what counts is whether it is still there
+      if (r.status === 412) return byHand; // somebody saved it a moment ago
+      if (!r.status || r.status >= 500) throw new Error(`SAP: ${r.error || r.status}`);
+      return { ref, state: 'failed', error: (r.error || `draft ${drafts[0]} is still there`).slice(0, 300) };
+    }
+  }
+  if (again && (await search(real(ref), ref)).length) return takeOut(doc, false); // accounting pressed Add at this very moment
+  return { ref, state: drafts.length || !known ? 'gone' : 'missing', doc_entry: drafts[0] };
+};
+const work = async (doc) => {
+  const { ref, kind, body, take_out: out } = doc;
+  if (!/^MG-\d{1,9}(-R)?$/.test(ref) || body?.NumAtCard !== ref || body.DocObjectCode !== KINDS[kind]?.[0] || !Array.isArray(body.DocumentLines) || !(out || body.DocumentLines.length)) return { ref, state: 'failed', error: 'the document from our server is not complete' };
+  return out ? takeOut(doc) : enter(doc);
+};
+const words = (r, out) => ({
+  landed: r.found_as === 'draft' ? `draft ${r.doc_entry} is in SAP` : !out ? `was already in SAP (${r.found_as} ${r.doc_entry})`
+    : r.found_as === 'Drafts' || r.same ? `goods came back, SAP is right already (${r.found_as} ${r.doc_entry})` : `goods came back, accounting has already added it (${r.found_as} ${r.doc_entry}): a draft credit memo follows`,
+  gone: r.doc_entry ? `goods came back, draft ${r.doc_entry} is out of SAP` : 'goods came back before SAP had it',
+  missing: 'goods came back, but SAP has nothing with this number any more: nothing done, accounting should look',
+  by_hand: 'goods came back, but a person has changed it in SAP: nothing done, accounting should look',
+  failed: `SAP refused: ${r.error}`,
+})[r.state];
 
 // ---- our server
 const api = async (body) => {
@@ -115,13 +160,12 @@ const report = async () => { if (!results.length) return; await api({ results })
 const round = async () => {
   await report(); // what an earlier round could not tell
   for (;;) {
-    const { docs, enabled } = await api({ take: true });
+    const { docs, enabled } = await api({ take: true, program: 2 });
     if (!enabled) return 'the gate is off (Admin Bot: /mgsotuv)';
     if (!docs.length) return '';
     for (const doc of docs) {
-      const r = await enter(doc); results.push(r);
-      say(r.state === 'landed' ? `${r.ref}: ${r.found_as === 'draft' ? `draft ${r.doc_entry} is in SAP` : `was already in SAP (${r.found_as} ${r.doc_entry})`}` : `${r.ref}: SAP refused: ${r.error}`);
-      await report();
+      const r = { ...(await work(doc)), version: doc.version }; results.push(r);
+      say(`${r.ref}: ${words(r, doc.take_out)}`); await report();
     }
   }
 };

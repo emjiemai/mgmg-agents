@@ -2298,8 +2298,24 @@ CREATE TABLE IF NOT EXISTS mg_gate (
     created_at     TIMESTAMPTZ  NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
+-- Goods that come back (22.12, the owner: «when customer decides to buy cheaper or wants to return»): while the sale is only a
+-- draft in SAP, the goods come out of that draft (old one out, a new one with what is left); a credit memo only for a sale
+-- accounting has already added. linked = a return waiting for what the office program finds; void = nothing of it goes to SAP.
+ALTER TABLE mg_gate ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;      -- of body; an answer about an older one is stale
+ALTER TABLE mg_gate ADD COLUMN IF NOT EXISTS handed BOOLEAN NOT NULL DEFAULT FALSE;    -- given to the office program: SAP may hold it
+ALTER TABLE mg_gate ADD COLUMN IF NOT EXISTS in_sap BOOLEAN NOT NULL DEFAULT FALSE;    -- the program said it is there
+ALTER TABLE mg_gate ADD COLUMN IF NOT EXISTS take_out BOOLEAN NOT NULL DEFAULT FALSE;  -- the draft in SAP is out of date: out first
+ALTER TABLE mg_gate ADD COLUMN IF NOT EXISTS sent JSONB;                               -- the lines SAP was given (a draft changed by hand is left alone)
+ALTER TABLE mg_gate ADD COLUMN IF NOT EXISTS original TEXT;                            -- a return: ref of the sale it belongs to
+ALTER TABLE mg_gate ADD COLUMN IF NOT EXISTS came_back JSONB;                          -- a return: MG's lines, as MG has them
+ALTER TABLE mg_gate DROP CONSTRAINT IF EXISTS mg_gate_state_check;
+ALTER TABLE mg_gate ADD CONSTRAINT mg_gate_state_check
+    CHECK (state IN ('held', 'waiting', 'sending', 'landed', 'failed', 'linked', 'void'));
+UPDATE mg_gate SET handed = TRUE, in_sap = (state = 'landed'), sent = body->'DocumentLines'
+    WHERE NOT handed AND state IN ('sending', 'landed', 'failed');  -- rows from before these columns
 CREATE INDEX IF NOT EXISTS mg_gate_open ON mg_gate (state) WHERE state <> 'landed';
 CREATE INDEX IF NOT EXISTS mg_gate_receipt ON mg_gate (receipt_id);
+CREATE INDEX IF NOT EXISTS mg_gate_original ON mg_gate (original) WHERE original IS NOT NULL;
 CREATE TABLE IF NOT EXISTS mg_gate_switch (
     id           BOOLEAN      PRIMARY KEY DEFAULT TRUE CHECK (id),
     enabled      BOOLEAN      NOT NULL,
@@ -2311,3 +2327,4 @@ CREATE TABLE IF NOT EXISTS mg_gate_switch (
     set_by       TEXT         NOT NULL,
     set_at       TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS program INTEGER NOT NULL DEFAULT 1;  -- what the office program can do (2 = take its own draft out)

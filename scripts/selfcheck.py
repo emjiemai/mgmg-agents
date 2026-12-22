@@ -17644,7 +17644,7 @@ def test_mg_stock_in_1222() -> None:
     check_true("/mgkirim before ▶️: only new documents, the opening stock first",
                "фақат шундан кейинги" in si.overview(None, shops, None, empty, (None, [], [])) and "⏸ Ўчиқ" in si.overview(None, shops, None, empty, (None, [], [])))
     mod = (root / "integrations" / "mg_shop" / "stock_in.py").read_text(encoding="utf-8")
-    check_true("documents MG itself made in SAP never come back", "!~ '^MG( #|-)'" in mod)
+    check_true("documents MG itself made in SAP never come back", "!~ '^(MG( #|-)|EMG pos #)'" in mod)
     check_true("one run at a time, across instances", "pg_try_advisory_xact_lock" in mod)
     check("every reason has its words", sorted(set(re.findall(r'"(shop_move|no_card|not_for_sale|barcode_twice|barcode_other|sku_twice|'
                                                              r'not_a_product|mg_refused|no_price|draft_left)"', mod)) - set(si.HOLDS)), [])
@@ -17731,7 +17731,7 @@ def test_mg_gate_1222() -> None:
     script = root / "scripts" / "mg-setup" / "mg-sales-gate.mjs"
     js = script.read_text(encoding="utf-8")
     check_true("office program: ASCII only", js.isascii())
-    check_true("...can send SAP nothing but Login, Logout and Drafts", "!(method === 'POST' && ['Login', 'Logout', 'Drafts'].includes(path))" in js
+    check_true("...can send SAP nothing but Login, Logout and Drafts", "(method === 'POST' && ['Login', 'Logout', 'Drafts'].includes(path))" in js
                and sorted(set(re.findall(r"(?:sap|request)\('(?!GET)(\w+)', '(\w+)'", js))) == [("POST", "Drafts"), ("POST", "Login"), ("POST", "Logout")])
     check_true("...looks in SAP for the receipt before every draft, and again after a lost answer", js.count("await find(ref)") == 3)
     check("...nothing about products or VAT", [w for w in ("Items", "PriceAfterVAT", "VatGroup", "TaxCode") if w in js], [])
@@ -17739,6 +17739,133 @@ def test_mg_gate_1222() -> None:
         with tempfile.TemporaryDirectory() as tmp:
             r = subprocess.run(["node", str(shutil.copy(script, tmp))], capture_output=True, text=True, timeout=20)
         check_true("...outside the mgmg-sap folder it stops and says so", r.returncode == 1 and "STOPPED: no SAP address" in r.stderr)
+
+
+def test_mg_gate_returns_1222() -> None:
+    """22.12.2026, the owner: «is it possible to remove or change the sale? when customer decides to buy cheaper or wants to
+    return». A sale still a draft in SAP is put right (old draft out, a new one with what is kept); an added one gets a draft
+    credit memo; what a person has touched is left alone. Run end to end the same day against MG 8429adf and a pretend SAP: 51
+    cases and 24 random shop days (lost answers, two windows, Add pressed in between) — goods and money right, receipt by receipt."""
+    print("MG → SAP gate: goods that come back (22.12.2026)")
+    import asyncio
+    import json
+    import shutil
+    import subprocess
+    import tempfile
+    from datetime import datetime, timezone
+
+    from integrations.mg_shop import gate
+    from integrations.mg_shop import sap_drafts as sd
+
+    root = Path(__file__).resolve().parents[1]
+    m = sd.Mapping(items_by_barcode={"1": "IT-W", "2": "IT-S"}, item_codes=frozenset({"IT-W", "IT-S"}), warehouses={"abay": "G.A._01"},
+                   sap_warehouses=frozenset({"G.A._01"}), card_code="C-WALK", salespeople={})
+    products = {"w": {"id": "w", "barcode": "1", "name": "Watch"}, "s": {"id": "s", "barcode": "2", "name": "Scale"}}
+
+    def receipt(number: int, items: list[tuple[str, str, float, int]], paid: int, name: str = "Uzcard") -> dict:
+        return {"id": f"o{number}", "number": number, "at": "2026-12-22T09:00:00Z", "shop": "Abay", "payments": [{"name": name, "amount": paid}],
+                "items": [{"kind": k, "product_id": p, "qty": q, "total": t} for k, p, q, t in items]}
+
+    def lines(r: dict, *back: dict) -> list[list[tuple]]:
+        return [[(x["ItemCode"], x["Quantity"], x["PriceAfterVAT"]) for x in d.payload["DocumentLines"]]
+                for d in sd.receipt_drafts(gate.kept(r, [gate.came_back(b) for b in back]), products, m)]
+
+    sold = receipt(12, [("sale", "w", 1, 5_000_000), ("sale", "s", 2, 3_000_000), ("sale", "s", 1, 1_200_000)], 9_200_000)
+    one = receipt(13, [("return", "s", 1, 1_500_000)], -1_500_000, "Cash")
+    rest = receipt(14, [("return", "w", 1, 5_000_000), ("return", "s", 2, 2_700_000)], -7_700_000)
+    check("nothing came back: the sale as it was", gate.kept(sold, []) is sold, True)
+    check("one of three back: two left, for what was paid for them", lines(sold, one), [[("IT-W", 1.0, 5_000_000.0), ("IT-S", 2.0, 1_350_000.0)]])
+    check("everything back in two goes: no document at all", lines(sold, one, rest), [])
+    swap = receipt(15, [("return", "w", 1, 5_000_000), ("sale", "s", 1, 1_500_000)], -3_500_000, "Cash")
+    new, back = [gate.sap_draft(d, swap, sold)["Comments"] for d in sd.receipt_drafts(swap, products, m)]
+    check("a swap says how the first receipt was paid and what was given back (MG keeps only the difference)", new,
+          "MG чек №15 · Abay · №12 чекдаги товар ўрнига (унда тўлов: Uzcard 9 200 000) · пул қайтарилди: Cash 3 500 000")
+    check("a credit memo names the receipt the goods are from", back, "MG чек №15 · Abay · №12 чекдан қайтди · пул қайтарилди: Cash 3 500 000")
+    check("the words added to the sale's own draft", [gate.came_back(x)["note"] for x in (one, swap)],
+          ["№13 чекда бир қисми қайтарилди, пул: Cash 1 500 000", "№15 чекда бир қисми алмаштирилди"])
+    check("...still fit into SAP's Remarks", len(gate._with_note("x" * 400, gate.came_back(one)["note"])), gate.COMMENT_MAX)
+
+    rows = [{"ref": "MG-1", "state": "landed", "blocks": {}, "error": "by_hand", "take_out": False, "original": None},
+            {"ref": "MG-9-R", "state": "void", "blocks": {}, "error": "missing", "take_out": False, "original": "MG-2"},
+            {"ref": "MG-3", "state": "failed", "blocks": {}, "error": "Not permitted: 5 000 000 UZS", "take_out": True, "original": None}]
+    told = gate.problem_lines(rows)
+    check_true("the admin hears: touched by a person / nothing in SAP (the sale's number) / the deletion refused and what to do; no sum",
+               len(told) == 3 and "MG-1:" in told[0] and "MG-2:" in told[1] and "қўлда ўчириб" in told[2] and "🔁" in told[2] and "5 000 000" not in told[2])
+    sw = {"enabled": True, "started_at": None, "seen_at": datetime(2026, 12, 22, 20, 0, tzinfo=timezone.utc), "program": 1}
+    check_true("an old office program: the screen says to replace it", gate.OLD_PROGRAM in gate.overview(sw, {"void": 2}, [], None, [])
+               and gate.OLD_PROGRAM not in gate.overview({**sw, "program": gate.PROGRAM}, {}, [], None, []))
+    check("the question before ▶️ says what happens to goods that come back", [w for w in ("қайтса", "кредит-нота") if w not in gate.ASK], [])
+    bad = [{"ref": "MG-1", "state": "deleted"}, {"ref": "MG-1", "state": "gone", "version": "2"}, "x"]
+    check("answers the server doesn't know are refused", [asyncio.run(gate.exchange({"results": [r]}))["ok"] for r in bad], [False] * 3)
+    src, schema = (root / "integrations" / "mg_shop" / "gate.py").read_text(encoding="utf-8"), (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    states = set(re.findall(r"'(\w+)'", re.search(r"ADD CONSTRAINT mg_gate_state_check\s+CHECK \(state IN \(([^)]*)\)", schema)[1]))
+    check("every state in the schema is one the gate uses", states, {"held", "waiting", "sending", "landed", "failed", "linked", "void"})
+    check_true("another month than the sale's: a credit memo (that month's tax may be reported)", ":%Y-%m}\" == f\"{d.day:%Y-%m}\"" in src)
+    check_true("a change goes only to a program that can do it", "NOT (take_out OR version > 1)" in src and "program >= PROGRAM" in src)
+
+    script = root / "scripts" / "mg-setup" / "mg-sales-gate.mjs"
+    js = script.read_text(encoding="utf-8")
+    check("office program: it says which one it is", f"program: {gate.PROGRAM} }}" in js, True)
+    check("...one place deletes, and only a draft", re.findall(r"'DELETE', ([^,)]+)", js), ["`Drafts(${drafts[0]}"])
+    if not shutil.which("node"):
+        return
+    probe = r"""
+import { readFileSync } from 'node:fs';
+const src = readFileSync(process.argv[2], 'utf8'), part = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
+const allowed = new Function(part('const allowed = ', 'const request = ') + 'return allowed;')();
+const make = new Function('sap', 'stop', part('const real = (ref)', 'const words = ') + 'return work;');
+const line = (c, q, w = 'W') => ({ ItemCode: c, Quantity: q, WarehouseCode: w }), all = [line('A', 1), line('B', 2)], left = [line('A', 1), line('B', 1)];
+const doc = (lines, more = {}) => ({ DocEntry: 7, NumAtCard: 'MG-1', DocObjectCode: 'oInvoices', DocumentStatus: 'bost_Open', Cancelled: 'tNO', CancelStatus: 'csNo', DocumentLines: lines, ...more });
+const run = async (drafts, invoices, { known = true, del = 204, out = true, body = left } = {}) => {
+  const st = { Drafts: [...drafts], Invoices: invoices }, wrote = [];
+  const sap = async (method, path, data, version) => {
+    const [, where, n] = /^(\w+)(?:\((\d+)\))?/.exec(path);
+    if (method === 'GET') return n ? { status: 200, json: st[where].find((d) => d.DocEntry === Number(n)), version: 'v' } : { status: 200, json: { value: st[where] } };
+    wrote.push(`${method} ${path}${version ? ` if ${version}` : ''}`);
+    if (method === 'POST') return { status: 201, json: { DocEntry: 9, DocObjectCode: '13' } };
+    if (del === 204) st.Drafts = []; if (del === 'added') { st.Drafts = []; st.Invoices = [doc(all)]; return { status: 404, error: 'gone' }; }
+    return { status: del, error: 'refused' };
+  };
+  try { const r = await make(sap, () => {})({ ref: 'MG-1', kind: 'invoice', body: { NumAtCard: 'MG-1', DocObjectCode: '13', DocumentLines: body }, sent: all, known, take_out: out }); return [r.state, r.found_as ?? null, r.same ?? null, wrote]; } catch (e) { return ['throws', null, null, wrote]; }
+};
+console.log(JSON.stringify({
+  allowed: [['POST', 'Drafts'], ['DELETE', 'Drafts(7)'], ['GET', 'Invoices'], ['DELETE', 'Invoices(7)'], ['DELETE', 'Drafts'], ['DELETE', "Items('x')"], ['PATCH', 'Drafts(7)'], ['POST', 'Invoices'], ['POST', 'Drafts(7)/Close'], ['DELETE', 'Drafts(7)/x']].map((x) => allowed(...x)),
+  ours: await run([doc(all)], []), right: await run([doc(left)], []), changed: await run([doc([line('A', 5)])], []), moved: await run([doc([line('A', 1, 'X'), line('B', 2)])], []),
+  closed: await run([doc(all, { DocumentStatus: 'bost_Close' })], []), other: await run([doc(all, { DocObjectCode: '14' })], []), two: await run([doc(all), doc(all, { DocEntry: 8 })], []),
+  missing: await run([], []), never: await run([], [], { known: false }), refused: await run([doc(all)], [], { del: 400 }), saved: await run([doc(all)], [], { del: 412 }), broken: await run([doc(all)], [], { del: 500 }),
+  added: await run([], [doc(all)]), addedLeft: await run([], [doc([line('A', 1, 'X'), line('B', 1)])]), addedOther: await run([], [doc([line('A', 9)])]), cancelled: await run([], [doc(all, { Cancelled: 'tYES', CancelStatus: 'csYes' })]),
+  justNow: await run([doc(all)], [], { del: 'added' }), allBack: await run([doc(all)], [], { body: [] }), fresh: await run([], [], { out: false }), empty: await run([], [], { out: false, body: [] }),
+}));
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "probe.mjs").write_text(probe, encoding="utf-8")
+        run = subprocess.run(["node", str(Path(tmp) / "probe.mjs"), str(script)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    got = json.loads(run.stdout) if run.returncode == 0 else {"error": run.stderr[-600:]}
+    check("...what it may do to SAP: new draft, delete one draft, read — never a real document, an item or a change", got.pop("allowed", got),
+          [True, True, True] + [False] * 7)
+    out = ["DELETE Drafts(7) if v"]
+    for name, key, want in (
+            ("our own draft, untouched: taken out, only if nobody saved it meanwhile", "ours", ["gone", None, None, out]),
+            ("everything came back: the same", "allBack", ["gone", None, None, out]),
+            ("accounting took the goods out itself: right already", "right", ["landed", "Drafts", None, []]),
+            ("changed by a person: left alone", "changed", ["by_hand", None, None, []]),
+            ("moved to another warehouse by a person: left alone", "moved", ["by_hand", None, None, []]),
+            ("closed by a person: left alone", "closed", ["by_hand", None, None, []]),
+            ("another kind of document: left alone", "other", ["by_hand", None, None, []]),
+            ("two drafts with one number: left alone", "two", ["by_hand", None, None, []]),
+            ("SAP had it, now nothing: a person removed it", "missing", ["missing", None, None, []]),
+            ("SAP never had it", "never", ["gone", None, None, []]),
+            ("SAP refuses the deletion: said", "refused", ["failed", None, None, out]),
+            ("somebody saved it that very moment: left alone", "saved", ["by_hand", None, None, out]),
+            ("SAP's own error: tried again later", "broken", ["throws", None, None, out]),
+            ("added by accounting: a credit memo is needed", "added", ["landed", "Invoices", False, []]),
+            ("added without those goods (other warehouse): nothing more is needed", "addedLeft", ["landed", "Invoices", True, []]),
+            ("added with other goods: a person must look", "addedOther", ["by_hand", None, None, []]),
+            ("cancelled: a person must look", "cancelled", ["by_hand", None, None, []]),
+            ("Add pressed while the draft was being deleted: the invoice is seen", "justNow", ["landed", "Invoices", False, out]),
+            ("a new document goes in as before", "fresh", ["landed", "draft", None, ["POST Drafts"]]),
+            ("never without lines", "empty", ["failed", None, None, []])):
+        check(f"...{name}", got.get(key), want)
 
 
 def test_mg_opening_1222() -> None:
@@ -18136,6 +18263,7 @@ def main() -> int:
         test_mg_stock_in_1222,
         test_mg_opening_1222,
         test_mg_gate_1222,
+        test_mg_gate_returns_1222,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

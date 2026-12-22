@@ -5,7 +5,7 @@ Two directions, kept apart:
 | | State (22.12) |
 | --- | --- |
 | **SAP → MG: goods coming in** (section below) | built, off until ▶️ on Admin Bot `/mgkirim`; writes only to MG |
-| **MG → SAP: sales** (the gate, next section) | built 22.12, off until ▶️ on Admin Bot `/mgsotuv`; lands as SAP **drafts**, accounting adds the real document |
+| **MG → SAP: sales** (the gate, next section) | built 22.12, on since 22.12 19:17 (Admin Bot `/mgsotuv`); lands as SAP **drafts**, accounting adds the real document |
 
 ## MG → SAP: the sales gate (2026-12-22)
 
@@ -15,8 +15,8 @@ they will do it in SAP manually, it is not our work».
 
     sale in MG → mgmg-api (`integrations/mg_shop/gate.py`) → `mg_gate` → office program → SAP «Drafts» → accounting: Add
 
-* **What lands:** a **document draft** of an A/R invoice (`DocObjectCode` 13), or of an A/R credit memo (14) for a return; an exchange
-  makes both. SAP's help on document drafts: a draft «triggers neither a posting that changes quantities or values in the stock nor
+* **What lands:** a **document draft** of an A/R invoice (`DocObjectCode` 13); an A/R credit memo (14) only for goods that came back
+  from a sale accounting has already added (next section). SAP's help on document drafts: a draft «triggers neither a posting that changes quantities or values in the stock nor
   changes in the accounting system». Accounting opens it, checks it, picks the serial numbers (24 of the 47 items sold in 14 days need
   them; MG has none) and presses Add. The gate cannot add a real document, a payment, a customer or a product.
 * **In it:** walk-in customer, day, UZS, `NumAtCard` = `MG-<receipt №>` (`-R` for a return), salesperson when the name matches, items,
@@ -41,6 +41,46 @@ they will do it in SAP manually, it is not our work».
 SAP error, expired session, refusal, unknown item, exchange, two windows at once, MG's sender on, pause). **Not yet run against the real
 SAP:** the first draft should be opened by accounting before the shop relies on it.
 
+### When goods come back (22.12)
+
+The owner: «is it possible to remove or change the sale? when customer decides to buy cheaper or wants to return». MG has no way to
+edit or delete a finished receipt; a return, a swap or a lower price is a **new receipt** that names the old one (All sales → the
+receipt → Return or exchange). The same item for less = returned and sold again with a discount in one receipt.
+
+| Where the sale is when the goods come back | What happens in SAP |
+| --- | --- |
+| never left us (waiting, or held for an item) | it is counted again without those goods; nothing left → nothing goes |
+| a draft, as the program made it | that draft is **deleted**; a new one goes in with what the customer kept (nothing left → none) |
+| accounting has added it | the invoice is never touched; a **draft credit memo** `MG-<№>-R` («№12 чекдан қайтди») |
+| ...and they had taken the goods out themselves | nothing: SAP is right already |
+| sold in one month, returned in another | the sale stays, a draft credit memo (the first month's tax may be reported) |
+| sold before ▶️ | a draft credit memo |
+| a person changed, closed, removed or cancelled it in SAP | nothing is touched or sent; the admin is told, accounting does it by hand |
+
+What the customer takes instead is a new invoice draft of its own; its remarks say how the first receipt was paid and what was given
+back (MG keeps only the difference on an exchange). The replaced sale's remarks name the return receipt.
+
+* **Why so:** not one of the 549 sales documents SAP has sent us so far is a credit memo, so accounting has no habit of making them; and
+  a draft with goods that came back would, once added, be a tax event for a sale that didn't stand.
+* **Who decides:** only the office program sees SAP. The server gives it the sale with `take_out`, what the lines should be (`body`)
+  and what SAP was given (`sent`); it answers `gone` / `landed` (`Invoices`, `same`) / `missing` / `by_hand` / `failed`. The return's own
+  row waits as `linked`, then becomes `void` (nothing of it goes) or a credit memo.
+* **What it may delete:** one `Drafts(n)`, only with our `NumAtCard`, of the right kind, open, with exactly the items, pieces and
+  warehouses we sent, and (`If-Match`, where SAP gives ETags) not saved by anybody since it was read. Then it looks whether it is gone.
+* **Never two at work on one number:** a sale in the program's hands isn't given out again; `version` makes an answer about the older
+  contents only a reason to look again. Accounting pressing Add at the very moment of the deletion is noticed: SAP's real documents
+  are searched once more before anything is said to be gone.
+* **An office program from before this** (no `program: 2` in its question) gets new sales only; returns wait, `/mgsotuv` and the admin
+  are told to replace the file.
+* **Known limits:** serial numbers or VAT somebody saved in a draft *without adding it* are lost with the old draft (done again on the
+  new one). If accounting has a draft's window open while it is replaced and still presses Add, SAP decides what happens; the
+  gate notices it only when it looks at that number again. A return's stock movement in SAP is accounting's credit memo, not ours.
+* **Tested 22.12** against MG `8429adf` and a pretend SAP: 51 cases and 24 random shop days (sales, returns, swaps, discounts, Add,
+  two windows, lost answers), at the end goods and money right receipt by receipt, no number twice. That SAP's Service Layer deletes a
+  draft (`DELETE Drafts(n)` → 204) is from SAP's API reference, **not tried on the real server yet**; if it refuses, the old draft
+  stays, the admin gets SAP's words and what to do.
+* **To ask accounting:** how they want a return of an invoice they have already added: our draft credit memo, or cancelling by hand.
+
 Open: when a draft is added, the Billz → SAP check (spec 17) sees an invoice with no Billz cheque; the gateway doesn't send `NumAtCard`, so
 it can't tell MG's invoices apart yet. A record of which drafts accounting added isn't kept.
 
@@ -53,7 +93,7 @@ kerak» — «Billz» = MG. Code: `integrations/mg_shop/stock_in.py` + `writer.p
 straight to a shop — all 7 went to 01 / 02, and the shops got theirs by **stock transfer** (02 → G.A._01 and 02 → 05). So it takes every SAP
 line that brings goods into a warehouse of `MG_SAP_WAREHOUSES`: goods receipt PO, goods receipt, and transfers from any
 warehouse that is not an MG shop. Not taken: transfers between two MG shops (a person does them in MG), cancelled
-documents, documents MG itself made in SAP (`MG-…` / `MG #…`), goods leaving a shop.
+documents, documents MG itself made in SAP (`MG-…`, `MG #…`, `EMG pos #…`), goods leaving a shop.
 
 **How.** SAP push every 30 min → `stock_moves` → API loop every 5 min → one finished **Import** in MG per SAP document and
 shop, comment `SAP кўчириш №… · date [SAP-T<DocEntry>-<whs>-<n>]`. So goods show up in MG at most ~35 min after SAP.

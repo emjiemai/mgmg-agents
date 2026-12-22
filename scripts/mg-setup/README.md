@@ -22,3 +22,6 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
      `node .\mg-sales-gate.mjs --check --self-signed`: it signs in and looks, puts nothing in.
    * Admin Bot `/mgsotuv`, turn it on. Only receipts made after that go.
    * `node .\mg-sales-gate.mjs --self-signed` and leave the window open. After a restart start it again: the SAP password is never saved.
+   * A newer version of the file: copy it over the old one in the `mgmg-sap` folder, Ctrl+C in the open window, start it again. `/mgsotuv`
+     says when the one in the office is too old.
+   * Goods that come back: the program deletes a draft only if it made it itself and nobody has changed it; a real document never.

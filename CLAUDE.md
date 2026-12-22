@@ -60,10 +60,13 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   report table at 08:00 (/hisobotlar still draws it).
 - **MG → SAP B1 sales gate** (2026-12-22, `integrations/mg_shop/gate.py` + `scripts/mg-setup/mg-sales-gate.mjs`, spec 42): MG = our own shop
   system (repo emjiemai/mg, «our own Billz»). The owner: «just build gate that enters sales to MG and it lands to SAP» → every new MG
-  receipt lands in SAP as a document **draft** (`Drafts`: A/R invoice, a return = credit memo); accounting presses Add — every real SAP
+  receipt lands in SAP as a document **draft** (`Drafts`: A/R invoice); accounting presses Add — every real SAP
   sales document is a tax event. **Never from us:** a real document, a payment, a product, anything about VAT («it is not our work, they
-  will do it in SAP manually»). Off until ▶️ on Admin Bot `/mgsotuv`; follows changes (the office program asks every 20 s, only a new
+  will do it in SAP manually»). On since 22.12 19:17 (Admin Bot `/mgsotuv`); follows changes (the office program asks every 20 s, only a new
   receipt acts); Render can't reach SAP, so the program runs on the office computer and types nothing twice (`NumAtCard` `MG-<№>`).
+  **Returns / swaps / lower price (22.12):** a new MG receipt names the old one → sale still a draft: the program deletes its own untouched
+  draft and puts in what the customer kept; added or another month: a draft credit memo; touched by a person: left alone, admin told.
+  A changed `mg-sales-gate.mjs` must be copied to the office computer by hand (it sends `program: 2`; raise it with the protocol).
   Tested only against a pretend SAP so far. `/mgsap` = the older counts-only preview. **MG has its own SAP sender** (a friend's commit
   3419f8c, off by default, unchanged in `bc8131f`): only ONE route may post; its review is in spec 42. Gateway tool `get_accounts` (OACT,
   no balances) checks the accounts MG is set up with.

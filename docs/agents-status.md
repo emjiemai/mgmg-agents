@@ -136,6 +136,7 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
+- 2026-12-22 (5): MG → SAP gate, goods that come back (spec 42): a sale still a draft in SAP is replaced by what the customer kept, an added one gets a draft credit memo, one touched by a person is left alone and told. Needs the new mg-sales-gate.mjs on the office computer. Not yet run against the real SAP.
 - 2026-12-22 (4): MG → SAP sales gate (spec 42) — MG receipts land in SAP as document drafts through the office program mg-sales-gate.mjs; Admin Bot /mgsotuv, off until ▶️ (needs MG_SAP_CARD_CODE). No VAT, products or payments from us. Not yet run against the real SAP.
 - 2026-12-22 (3): MG opening stock (SAP quantities + BILLZ prices, /mgkirim 📥), clean-up script for MG's test data, one-item MG → SAP test script (scripts/mg-setup/).
 - 2026-12-22 (2): SAP → MG goods coming in (spec 42) — receipts / transfers into the shops' warehouses become MG imports; Admin Bot /mgkirim, off until ▶️ (needs MG_SHOP_* + MG_SAP_WAREHOUSES and MG's opening stock). MG bc8131f reviewed.
