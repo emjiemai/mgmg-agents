@@ -17377,6 +17377,13 @@ def test_sap_accounts_1221() -> None:
     check_true("the push asks for it and stores it whole", 'Tool = "get_accounts"; Kind = "accounts"' in script
                and push_handler.FULL_DATASETS.get("accounts") == ("AcctCode",))
     check_true("the push script stays ASCII", script.isascii())
+    # 22.12: the first push of «accounts» got HTTP 500 — the table's CHECK didn't list the new kind
+    import re
+    schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    block = schema.split("ADD CONSTRAINT sap_gateway_snapshots_tool_check CHECK (tool IN (", 1)[1].split("));", 1)[0]
+    allowed = set(re.findall(r"'(\w+)'", block))
+    check("every kind a full push stores is allowed by sap_gateway_snapshots' CHECK",
+          sorted((set(push_handler.FULL_DATASETS) - {"ar_open"} | {"stock_items"}) - allowed), [])  # ar_open: own table
 
 
 def test_mg_sap_drafts_1221() -> None:

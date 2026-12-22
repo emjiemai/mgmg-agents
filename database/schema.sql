@@ -664,7 +664,8 @@ ALTER TABLE sap_gateway_snapshots ADD CONSTRAINT sap_gateway_snapshots_tool_chec
     'equipment', 'service_calls', 'service_contracts', 'stock_value', 'supplier_balances',
     'stock_items',  -- get_stock_value's item rows, kept (2026-10-16)
     'item_sales_90d',  -- quantity sold per item and warehouse, 90 days (gateway get_item_sales, 2026-10-16)
-    'goods_receipts', 'stock_transfers', 'inventory_moves', 'so_open_lines'  -- SAP history (F4, 2026-11-16)
+    'goods_receipts', 'stock_transfers', 'inventory_moves', 'so_open_lines',  -- SAP history (F4, 2026-11-16)
+    'accounts'  -- the chart of accounts, no balances (gateway get_accounts, 2026-12-21)
 ));
 
 -- Billz → SAP check (2026-10-03, docs/agent-specs/17-billz-sap-check.md):
