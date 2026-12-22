@@ -17632,8 +17632,8 @@ def test_mg_stock_in_1222() -> None:
         si._mark, si._next_number = real
 
     src = (root / "integrations" / "mg_shop" / "writer.py").read_text(encoding="utf-8")
-    check("the writer's only calls: product, import, close", sorted(set(re.findall(r'_send\(f?"([^"]+)"', src))),
-          ["/api/documents", "/api/documents/{quote(doc_id, safe='')}/finish", "/api/products"])
+    check("the writer's only calls: product, priced cards (opening stock), import, close", sorted(set(re.findall(r'_send\(f?"([^"]+)"', src))),
+          ["/api/documents", "/api/documents/{quote(doc_id, safe='')}/finish", "/api/products", "/api/products/import"])
     check_true("a refusal is told from a lost answer", issubclass(MgRefused, Exception) and "exc:  # no answer" in src)
     res = si.Result(stop="rights", stop_names=["Edit <x>"], inactive=["Watch"], cancelled=["кўчириш №5"])
     text = si.notice(res) or ""
@@ -17641,7 +17641,7 @@ def test_mg_stock_in_1222() -> None:
     check("nothing to do → no message", si.notice(si.Result(docs=[("Garmin Abay", "transfer", 5, 24)])), None)
     push = lambda sw: [b["callback_data"] for row in si.buttons(sw)["inline_keyboard"] for b in row]  # noqa: E731
     check("buttons: never on / on / paused", [push(None), push({"enabled": True}), push({"enabled": False})],
-          [["mgi:new"], ["mgi:now", "mgi:off"], ["mgi:on", "mgi:new"]])
+          [["mgi:open", "mgi:new"], ["mgi:now", "mgi:off"], ["mgi:on", "mgi:new", "mgi:open"]])
     empty = {"sent": {"docs": 0, "lines": 0, "last": None}, "held": [], "month": {"docs": 2, "lines": 93}}
     check_true("/mgkirim before ▶️: only new documents, the opening stock first",
                "фақат шундан кейинги" in si.overview(None, shops, None, empty, (None, [], [])) and "⏸ Ўчиқ" in si.overview(None, shops, None, empty, (None, [], [])))
@@ -17649,7 +17649,7 @@ def test_mg_stock_in_1222() -> None:
     check_true("documents MG itself made in SAP never come back", "!~ '^MG( #|-)'" in mod)
     check_true("one run at a time, across instances", "pg_try_advisory_xact_lock" in mod)
     check("every reason has its words", sorted(set(re.findall(r'"(shop_move|no_card|not_for_sale|barcode_twice|barcode_other|sku_twice|'
-                                                             r'not_a_product|mg_refused|draft_left)"', mod)) - set(si.HOLDS)), [])
+                                                             r'not_a_product|mg_refused|no_price|draft_left)"', mod)) - set(si.HOLDS)), [])
     schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
     check_true("schema: one row per SAP line; no switch row = off", "PRIMARY KEY (kind, doc_entry, line_num)" in
                schema.split("CREATE TABLE IF NOT EXISTS mg_stock_in", 1)[1].split(");", 1)[0] and "mg_stock_switch" in schema)
@@ -17657,6 +17657,64 @@ def test_mg_stock_in_1222() -> None:
     app = (root / "integrations" / "api" / "app.py").read_text(encoding="utf-8")
     admin = (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
     check_true("API loop and Admin Bot /mgkirim", "stock_in.tick()" in app and '"/mgkirim"' in admin and 'action == "mgi"' in admin)
+
+
+def test_mg_opening_1222() -> None:
+    """22.12.2026: MG's opening stock = SAP's quantities + BILLZ's prices (mg_shop/opening.py), the clean-up of MG's test
+    data and the one-item SAP test (scripts/mg-setup/). Run end to end the same day against MG bc8131f."""
+    print("MG: opening stock, clean-up, one SAP test item (22.12.2026)")
+    from integrations.mg_shop import opening as op
+    from integrations.mg_shop import stock_in as si
+
+    root = Path(__file__).resolve().parents[1]
+    names = ["GARMIN ABAY", "GARMIN MINOR", "PARTS"]
+    check("MG's shop → BILLZ's shop: only one with all its words",
+          [op.billz_shop(x, names) for x in ("abay", "garmin minor", "garmin", "tanita", "")], ["GARMIN ABAY", "GARMIN MINOR", None, None, None])
+
+    def product(barcode: str, sku: str, price: float, currency: str = "UZS", left: float = 0) -> dict:
+        return {"barcode": barcode, "sku": sku, "shop_prices": [{"shop_name": "GARMIN ABAY", "retail_price": price, "retail_currency": currency}],
+                "shop_measurement_values": [{"shop_name": "GARMIN ABAY", "active_measurement_value": left}]}
+
+    p = op.prices_of([product("1", "IT-1", 100.4, left=2), product("2", "", 5), product("2", "", 6), product("3", "", 7, "USD"),
+                      product("4", "", 0), product("5", "", 9)], "GARMIN ABAY")
+    check("so'm only, whole; two prices for one barcode = none", (p.barcode, p.sku), ({"1": 100, "5": 9}, {"it-1": 100}))
+    check("another shop's price is never taken", op.prices_of([product("1", "", 100)], "GARMIN MINOR").barcode, {})
+
+    def card(code: str, barcode: str = "", twice: bool = False, sold: bool = True) -> dict:
+        return {"code": code, "name": code, "barcode": barcode, "barcode_twice": twice, "sold": sold}
+
+    cards = {c["code"]: c for c in (card("A", "1"), card("B", "2"), card("C", "3"), card("D", "4", twice=True), card("E", "5", sold=False),
+                                    card("F", "6"), card("G", "7"))}
+    abay = op.Prices({"1": 10, "2": 20, "6": 60, "4": 1, "5": 1}, {}, {"b:6", "b:7"})
+    minor = op.Prices({"1": 11}, {}, set())
+    plan = op.make_plan({"W1": {"A": 1, "B": 2, "D": 1, "E": 1, "X": 1, "C": 0}, "W2": {"A": 3, "B": 1}}, cards, {"W1": abay, "W2": minor}, {"X": "Unknown"})
+    check("priced everywhere it lies → on sale; no price in one shop → inactive", (
+        [(w, [(r["sku"], r["retail"]) for r in rows]) for w, rows in sorted(plan.rows.items())], [c["code"] for c in plan.unpriced]),
+        ([("W1", [("A", 10), ("F", 60)]), ("W2", [("A", 11)])], ["B"]))
+    check("quantities as SAP has them", {w: dict(v) for w, v in plan.stock.items()}, {"W1": {"A": 1, "B": 2}, "W2": {"A": 3, "B": 1}})
+    check("on BILLZ's shelf, 0 in SAP: a card without stock (only with a price)", plan.empty_cards, 1)
+    check("left out, with the reason", dict(plan.left), {"barcode_twice": ["D"], "not_for_sale": ["E"], "no_card": ["Unknown"]})
+
+    src = (root / "integrations" / "mg_shop" / "opening.py").read_text(encoding="utf-8")
+    check_true("the stock and its baseline are one transaction", "ISOLATION LEVEL REPEATABLE READ" in src.split("async def _snapshot", 1)[1].split("async def ", 1)[0])
+    check("every refusal has its words", sorted(set(re.findall(r'(?:Result\(|refused = |return )"([a-z_]+)"', src)) - set(op.REFUSED) - set(si.STOPS)), [])
+    res = op.Result(shops=[("Abay", 3)], plan=plan)
+    check_true("the report: kinds and names, no pieces or prices; count before selling", "3 хил товар" in op.report(res) and "Inventarizatsiya" in op.report(res)
+               and not re.search(r"\d+ (дона|сўм)", op.report(res)))
+    admin = (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
+    check_true("asked first, then in the background", 'target == "open"' in admin and 'target == "open2"' in admin and "_load_mg_opening" in admin)
+
+    clean = (root / "scripts" / "mg-setup" / "clean-test-data.mjs").read_text(encoding="utf-8")
+    groups = clean.split("const GROUPS", 1)[1].split("};", 1)[0]
+    check("clean-up: people, shops, tills, payment types never in the deleted list",
+          [t for t in ("users", "roles", "shops", "cashboxes", "payment_types", "settings", "sessions", "audit") if f"'{t}'" in groups], [])
+    check_true("clean-up: a copy first, then the code of what was listed, all or nothing",
+               clean.index("VACUUM INTO") < clean.index("DELETE FROM") and clean.count("code !== fingerprint()") == 2 and "ROLLBACK" in clean)
+    item = (root / "scripts" / "mg-setup" / "mg-test-item.mjs").read_text(encoding="utf-8")
+    writes = set(re.findall(r"sap\('(?:POST|PATCH|PUT|DELETE)', [`']([A-Za-z]+)", item))
+    check("SAP test: item cards only — no document, price or stock", (writes, bool(re.search(r"Invoices|InventoryGen|ItemPrices|JournalEntries|StockTransfer", item))),
+          ({"Login", "Logout", "Items"}, False))
+    check_true("SAP test: TEST… codes only, inactive, after YES", "/^TEST[A-Z0-9-]{0,16}$/" in item and "Frozen: 'tYES'" in item and item.count("!== 'YES'") == 2)
 
 
 def test_focus_plan_1221() -> None:
@@ -17990,6 +18048,7 @@ def main() -> int:
         test_mg_sap_drafts_1221,
         test_sap_accounts_1221,
         test_mg_stock_in_1222,
+        test_mg_opening_1222,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

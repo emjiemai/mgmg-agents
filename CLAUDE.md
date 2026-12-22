@@ -70,7 +70,10 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   shops' warehouses (`stock_moves`; the shops get goods by **transfer** from 01 / 02, never by a supplier receipt) → a
   finished import in MG, API loop 5 min; Admin Bot `/mgkirim` ▶️ from now / ⏸ / 🔁, **off until ▶️**. Unknown items = inactive
   card, no price (the till would sell price 0 for 0). `mg_stock_in` = one row per SAP line, never twice; stops while MG's own
-  SAP sending is on (it would go back to SAP). `client.py` stays read-only; only `writer.py` writes to MG (3 calls).
+  SAP sending is on (it would go back to SAP). `client.py` stays read-only; only `writer.py` writes to MG (4 calls).
+  **Opening stock** (22.12, `mg_shop/opening.py`, 📥 on `/mgkirim`): SAP's quantities (the owner's choice; SAP ≠ BILLZ on many items →
+  shops count before selling) + BILLZ's prices, empty shops only. `scripts/mg-setup/`: clean MG's test data (MG's Render Shell), one
+  inactive TEST item card MG → SAP by hand (the owner: «they let us to test it») — an item card only, never a document.
 - **Database review** (2026-10-17, `agents/db-review/`, `docs/agent-specs/24-db-review.md`, Admin Bot `/baza`): the bot's own
   tables only, safe UPDATE fixes, counts to IT. **Report calendar**: the Director's `/hisobotlar` (PNG).
 - IT's technical report (`agents/tech-report/`, last in the 08:00 job, Admin Bot `/texnik`): connections,

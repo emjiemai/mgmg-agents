@@ -4,6 +4,7 @@ Used by ``stock_in.py`` alone: goods that SAP received at a shop's warehouse bec
 in MG's repo (server/app.ts, core.ts, commit bc8131f), the calls it may make are fixed here:
 
   * ``POST /api/products``                 — a card for an item MG doesn't have yet (inactive, no price: see below);
+  * ``POST /api/products/import``          — cards with a price and no quantity, for the opening stock only (opening.py);
   * ``POST /api/documents``                — an ``import`` document, saved as a draft (moves nothing);
   * ``POST /api/documents/{id}/finish``    — the draft closed: MG adds its quantities to the shop's stock.
 
@@ -98,6 +99,11 @@ class MgStockWriter(MgShopClient):
         if not data.get("id"):
             raise MgShopError("MG product: no id")
         return str(data["id"])
+
+    async def add_cards(self, shop_id: str, rows: list[dict[str, Any]]) -> None:
+        """Cards with this shop's price (name, sku, barcode, retail), no stock: all of them or none. A new card gets the
+        price in every shop until the other shop's own list comes; a missing barcode is not invented."""
+        await self._send("/api/products/import", {"shop_id": shop_id, "rows": rows, "options": {"barcodes": False}})
 
     async def add_import(self, *, shop_id: str, comment: str, items: list[dict[str, Any]]) -> str:
         """A draft import. Items carry product_id and qty only, so MG keeps its own prices."""

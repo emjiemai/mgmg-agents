@@ -152,7 +152,7 @@ class Settings(BaseSettings):
     mg_shop_url: str = ""                        # https://… of the MG service
     mg_shop_login: str = ""
     mg_shop_password: SecretStr = SecretStr("")
-    mg_sap_warehouses: str = ""                  # MG shop name → SAP warehouse: "Garmin Abay=G.A._01;Garmin Minor=05"
+    mg_sap_warehouses: str = ""                  # MG shop name → SAP warehouse: "Abay=G.A._01;Minor=05"
     mg_sap_card_code: str = ""                   # SAP customer code for walk-in buyers
     mg_sap_mode: str = "receipt"                 # "receipt" (one document per receipt, as entered today) or "daily"
     mg_sap_prices_include_vat: str = ""          # "yes" / "no"; empty = not decided → every draft blocked

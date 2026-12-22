@@ -37,19 +37,45 @@ shop, comment `SAP кўчириш №… · date [SAP-T<DocEntry>-<whs>-<n>]`. S
 * **Cost is not sent** (`supply` stays as it is, 0 on a new card): MG's profit figures are wrong until the owner decides
   whether the shop may see cost and at which rate (SAP keeps it in USD).
 
-**Start.** (1) MG: shops made, opening stock loaded. (2) MG user with a role of «View catalog», «Edit catalog», «View
+**Start.** (1) MG: shops made, test data out (`scripts/mg-setup/`). (2) MG user with a role of «View catalog», «Edit catalog», «View
 warehouse documents», «Imports and purchase orders» (+ «View all sales» for `/mgsap`) — not the owner's account. (3)
 Render, mgmg-api: `MG_SHOP_URL`, `MG_SHOP_LOGIN`, `MG_SHOP_PASSWORD`, `MG_SAP_WAREHOUSES`. (4) `/mgkirim` shows ✅, then
-**▶️ Шу пайтдан ёқиш** right after the opening stock is in: everything SAP had sent by then is marked `before` and never
-goes in. It refuses while the last SAP push is older than 3 h. ⏸ stops; ▶️ Давом этиш also brings what came meanwhile;
+**📥 Бошланғич қолдиқ** (below) fills the shops and switches this on. ▶️ Қолдиқсиз, шу пайтдан ёқиш = on without it (the stock was
+loaded another way): everything SAP had sent by then is marked `before` and never goes in. It refuses while the last SAP push is older than 3 h. ⏸ stops; ▶️ Давом этиш also brings what came meanwhile;
 🔄 Шу пайтдан бошлаш starts afresh (after MG's data was reset).
 
 **Tested 22.12** end to end on this machine against MG `bc8131f` and a throwaway database (27 checks: right goods and
 shops, lost answers, three runs at once, MG's sending on, pause, a refused draft, the till refusing an unpriced item).
 Not yet run against the live MG.
 
-Open: G.A._02 (Tanita, sold at Abay) needs its own MG shop or it is left out (one MG shop = one warehouse); are retail
-so'm prices kept in a SAP price list (then a gateway tool could fill new cards' prices)?
+A product on sale in one shop but priced 0 in the shop the goods come to waits (`no_price`): the till would sell it for 0.
+
+Open: G.A._02 (Tanita, sold at Abay) needs its own MG shop or it is left out (one MG shop = one warehouse).
+
+### Opening stock (`opening.py`, 📥 on `/mgkirim`)
+
+The owner, 22.12: «delete fake data from MG's database and then fill it with real one», without the Director's role.
+
+* **Quantities from SAP** (the owner's choice), last push, the shops' warehouses. SAP and BILLZ disagree: same quantity for 159 of
+  the 246 items both have at Abay, 143 of 204 at Minor; 107 / 76 only in SAP, 101 / 140 only in BILLZ. So **the shops count
+  everything in MG (Stocktaking) before they sell in it.**
+* **Prices from BILLZ** (`GET /v2/products`, each shop's own `retail_price`), by barcode, else SKU = ItemCode. Dry run on the
+  real data 22.12 17:02: Abay 348 items go in (40 without a price), Minor 277 (35), 73 cards without stock, 52 products
+  inactive, 7 left out (2 share a barcode, 5 not for sale). No price, or two different ones → inactive card, the admin gets the names. MG gives a new
+  card's price to every shop, so an item BILLZ prices in one shop only has that price in both.
+* Items on BILLZ's shelf that SAP counts as 0 get a card without stock, so they can be counted.
+* Only into a shop without stock; one import per shop (`[SAP-OPEN-<whs>]`), safe to press again after a break. The stock and the
+  baseline are read in one transaction: a transfer is in the opening stock or comes later, never both.
+
+### Test data out, one test item into SAP (`scripts/mg-setup/`, its README has the steps)
+
+* `clean-test-data.mjs` — in MG's Render Shell: lists, then (second command, with the code of that list) copies the database and
+  deletes products, stock, documents, receipts, money, customers. Shops, people, roles, tills, payment types stay.
+* `mg-test-item.mjs` — the owner, 22.12: «when i enter product to MG it lands to SAP, real one. they let us to test it». MG itself
+  can't: its sender never makes items and can't reach SAP. Run by a person on an office computer: takes the one MG product
+  whose SKU starts with `TEST` and creates its **item card** through SAP's Service Layer after YES — inactive, no price, quantity
+  or document, so nothing in the books. `--remove` deletes it. No other code can be written, and nothing runs by itself.
+  Not known yet: the Service Layer's address and a SAP user who may add items.
 
 ## MG → SAP: status
 
@@ -89,7 +115,7 @@ sales on credit, gift cards, cashback, a named customer, a seller not in SAP, of
 |---|---|---|
 | `MG_SHOP_URL` | `https://mg-xxxx.onrender.com` | https only |
 | `MG_SHOP_LOGIN` / `MG_SHOP_PASSWORD` | | the read-only MG user |
-| `MG_SAP_WAREHOUSES` | `Garmin Abay=G.A._01;Garmin Minor=05` | MG shop names → SAP warehouses |
+| `MG_SAP_WAREHOUSES` | `Abay=G.A._01;Minor=05` | MG shop names → SAP warehouses |
 | `MG_SAP_CARD_CODE` | | SAP walk-in customer |
 | `MG_SAP_PRICES_INCLUDE_VAT` | `yes` / `no` | empty = every draft blocked |
 | `MG_SAP_MODE` | `receipt` (default) / `daily` | |

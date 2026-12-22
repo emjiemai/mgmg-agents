@@ -63,6 +63,7 @@ HOLDS = {
     "sku_twice": "SKU'си MG'да бир нечта товарда",
     "not_a_product": "MG'да оддий товар эмас (хизмат, тўплам ёки вариантли)",
     "mg_refused": "MG қабул қилмади",
+    "no_price": "MG'да фаол, лекин бу дўконда нархи йўқ (касса 0 сўмга сотиб юборарди) — нархини қўйинг",
     "draft_left": "MG'да қоралама бўлиб қолди, ўзи ёпилмаяпти — MG → Kirim'да қўлда якунланг",
 }
 STOPS = {
@@ -447,6 +448,8 @@ async def _one_document(mg: MgStockWriter, group: list[Line], shop_id: str, shop
         product, why = catalog.find(card)
         if why is None and product is None and not card["sold"]:
             why = "not_for_sale"
+        if product is not None and not product.get("archived") and not product.get("retail"):
+            why = "no_price"  # on sale in the other shop, priced 0 here
         if why:
             await _hold([x], why, res)
             continue
@@ -459,7 +462,7 @@ async def _one_document(mg: MgStockWriter, group: list[Line], shop_id: str, shop
             product = {"id": pid, "name": card["name"], "sku": card["code"], "barcode": card["barcode"], "type": "product",
                        "archived": 1, "retail": 0}
             catalog.add(product)
-        if (product.get("archived") or not product.get("retail")) and product["name"] not in inactive:
+        if product.get("archived") and product["name"] not in inactive:
             inactive.append(product["name"])
         qty[str(product["id"])] += x.qty
         ready.append(x)
@@ -579,7 +582,7 @@ def overview(sw: dict[str, Any] | None, shops: dict[str, str], push_at: datetime
         lines.append(f"MG'га кирди: {c['sent']['docs']} ҳужжат, {c['sent']['lines']} қатор · охиргиси {stamp(c['sent']['last'])}")
     else:
         lines.append(f"Охирги 30 кунда SAP'да шу дўконларга {c['month']['docs']} ҳужжат, {c['month']['lines']} қатор кирган. "
-                     "Ёқилса, фақат шундан кейинги янгилари MG'га ўтади — ҳозирги қолдиқ MG'да аввал бўлиши керак.")
+                     "Ёқилса, фақат шундан кейинги янгилари MG'га ўтади — ҳозирги қолдиқ MG'да аввал бўлиши керак (📥).")
     for r in c["held"]:
         lines.append(f"• Ўтмади — {HOLDS.get(r['reason'], r['reason'])}: {r['n']} — {_names([n or '?' for n in r['names']])}")
     if no_price:
@@ -594,9 +597,10 @@ def buttons(sw: dict[str, Any] | None) -> dict[str, Any]:
 
     if sw and sw["enabled"]:
         return {"inline_keyboard": [[b("🔁 Ҳозир текшириш", "now"), b("⏸ Тўхтатиш", "off")]]}
+    opening = [b("📥 Бошланғич қолдиқни киритиш", "open")]  # opening.py: SAP's stock + BILLZ's prices, then ▶️
     if sw:
-        return {"inline_keyboard": [[b("▶️ Давом этиш", "on")], [b("🔄 Шу пайтдан бошлаш", "new")]]}
-    return {"inline_keyboard": [[b("▶️ Шу пайтдан ёқиш", "new")]]}
+        return {"inline_keyboard": [[b("▶️ Давом этиш", "on")], [b("🔄 Шу пайтдан бошлаш", "new")], opening]}
+    return {"inline_keyboard": [opening, [b("▶️ Қолдиқсиз, шу пайтдан ёқиш", "new")]]}
 
 
 REFUSED = {
@@ -612,7 +616,7 @@ async def screen() -> tuple[str, dict[str, Any]]:
     shops = parse_warehouses(settings.mg_sap_warehouses)
     if not configured() or not shops:
         return ("📦 SAP → MG: уланмаган. Render'да MG_SHOP_URL, MG_SHOP_LOGIN, MG_SHOP_PASSWORD ва MG_SAP_WAREHOUSES керак "
-                "(масалан «Garmin Abay=G.A._01;Garmin Minor=05»). MG фойдаланувчисининг ҳуқуқлари: "
+                "(масалан «Abay=G.A._01;Minor=05»). MG фойдаланувчисининг ҳуқуқлари: "
                 + ", ".join(f"«{x}»" for x in RIGHTS.values()) + "."), {"inline_keyboard": []}
     sw = await switch()
     return overview(sw, shops, await last_push(), await counts(sorted(set(shops.values()))), await check()), buttons(sw)

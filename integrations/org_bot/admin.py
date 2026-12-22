@@ -1323,10 +1323,38 @@ async def _show_mg_stock_in(run_id: uuid.UUID) -> str:
     return "mg_stock_in_shown"
 
 
+async def _load_mg_opening(by: str, run_id: uuid.UUID) -> None:
+    from integrations.mg_shop import opening
+
+    try:
+        text = opening.report(await opening.load(by, run_id))
+    except Exception as exc:  # noqa: BLE001 — a background task: say it, don't lose it
+        log.error("MG opening stock failed: {}", type(exc).__name__)
+        text = f"📥 Бошланғич қолдиқ: хато ({type(exc).__name__}). {opening.NOTHING_LOST}"
+    await tell_admin(text, run_id)
+
+
 async def _set_mg_stock_in(target: str, query_id: str, decided_by: str, callback: dict[str, Any], run_id: uuid.UUID) -> str:
     from integrations.mg_shop import stock_in
 
-    if target == "now":
+    if target == "open":  # the opening stock: asked first (mg_shop/opening.py, 2026-12-22)
+        from integrations.mg_shop import opening
+
+        await _answer(query_id, "")
+        await _edit(callback, opening.ASK, opening.ask_buttons(), run_id)
+        return "mg_opening_asked"
+    if target == "open2":
+        import asyncio
+
+        await _answer(query_id, "📥 Бошланди…")
+        await _edit(callback, "📥 Бошланғич қолдиқ киритилмоқда, натижа бир-икки дақиқада келади.", {"inline_keyboard": []}, run_id)
+        task = asyncio.get_running_loop().create_task(_load_mg_opening(decided_by, run_id))
+        _AI_CHECK_TASKS.add(task)
+        task.add_done_callback(_AI_CHECK_TASKS.discard)
+        return "mg_opening_started"
+    if target == "show":
+        await _answer(query_id, "")
+    elif target == "now":
         await _answer(query_id, "🔁 Текширилмоқда…")
         res = await stock_in.run(run_id, force=True)
         text = stock_in.notice(res)

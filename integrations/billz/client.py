@@ -109,7 +109,7 @@ class BillzClient:
             return _body(response, path)
         return None  # pragma: no cover — the loop always returns
 
-    async def _pages(self, path: str, params: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    async def _pages(self, path: str, params: dict[str, Any], key: str, size: int = PAGE) -> list[dict[str, Any]]:
         """Every page of a paged report (``count`` + a list under ``key``)."""
         async with audited(agent=self.agent, action="report", target_system="billz", run_id=self.run_id,
                            target_ref=path) as ctx:
@@ -117,19 +117,24 @@ class BillzClient:
             for page in range(1, MAX_PAGES + 1):
                 if page > 1:
                     await asyncio.sleep(PAUSE)
-                body = await self._get(path, {**params, "page": page, "limit": PAGE})
+                body = await self._get(path, {**params, "page": page, "limit": size})
                 if not isinstance(body, dict):
                     raise BillzError(f"{path}: unexpected answer shape")
                 batch = body.get(key) or []
                 rows.extend(batch)
                 total = int(body.get("count") or 0)
-                if not batch or len(rows) >= total or len(batch) < PAGE:
+                if not batch or len(rows) >= total or len(batch) < size:
                     ctx["payload"].update(pages=page, rows=len(rows))
                     return rows
             raise BillzError(f"{path}: more than {MAX_PAGES} pages")
 
     async def shops(self) -> list[dict[str, Any]]:
         return await self._pages("/v1/shop", {}, "shops")
+
+    async def catalog(self) -> list[dict[str, Any]]:
+        """Every product card (``GET /v2/products``, 2026-12-22): ``name``, ``sku``, ``barcode``, ``shop_prices`` (per shop:
+        ``shop_name``, ``retail_price``, ``retail_currency``), ``shop_measurement_values`` (per shop: pieces left)."""
+        return await self._pages("/v2/products", {}, "products", size=500)
 
     async def shop_days(self, start: date, end: date) -> list[dict[str, Any]]:
         """Revenue per shop per day (``GET /v1/general-report-table``)."""
