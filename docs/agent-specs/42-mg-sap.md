@@ -1,4 +1,57 @@
-# 42 — MG shop system → SAP B1 (drafts only)
+# 42 — MG shop system ↔ SAP B1
+
+Two directions, kept apart:
+
+| | State (22.12) |
+| --- | --- |
+| **SAP → MG: goods coming in** (section below) | built, off until ▶️ on Admin Bot `/mgkirim`; writes only to MG |
+| **MG → SAP: sales** (the rest of this page) | drafts only, nothing is sent to SAP |
+
+## SAP → MG: goods coming in (2026-12-22)
+
+The owner: «sapdagi prixod boʻladigan tovarlar SAPga kiritilganidan keyin avtomatik ravishda Billzda paydo boʻlishi
+kerak» — «Billz» = MG. Code: `integrations/mg_shop/stock_in.py` + `writer.py` (the only class that writes to MG).
+
+**What counts as coming in.** Checked in the push of 22.12 (documents of 10.11–21.12): no supplier goods receipt went
+straight to a shop — all 7 went to 01 / 02, and the shops got theirs by **stock transfer** (02 → G.A._01 and 02 → 05). So it takes every SAP
+line that brings goods into a warehouse of `MG_SAP_WAREHOUSES`: goods receipt PO, goods receipt, and transfers from any
+warehouse that is not an MG shop. Not taken: transfers between two MG shops (a person does them in MG), cancelled
+documents, documents MG itself made in SAP (`MG-…` / `MG #…`), goods leaving a shop.
+
+**How.** SAP push every 30 min → `stock_moves` → API loop every 5 min → one finished **Import** in MG per SAP document and
+shop, comment `SAP кўчириш №… · date [SAP-T<DocEntry>-<whs>-<n>]`. So goods show up in MG at most ~35 min after SAP.
+
+* **Product:** SAP code, else barcode (SAP `CodeBars`), else SKU = `ItemCode`; never by name. MG's names and prices are
+  never changed.
+* **New to MG:** the card is made from SAP (name, barcode, SKU = `ItemCode`), **inactive and without a price** — MG's till
+  would sell an active product priced 0 for 0. The stock is there; a person sets the price and un-archives it. The admin
+  gets the names once.
+* **Waits** (`held`, named once, tried again hourly, the document's other lines go in): no SAP card yet, not for sale, one
+  barcode on two SAP items, barcode on another SAP item in MG, SKU on several products, a service / bundle / variable
+  product, refused by MG.
+* **Never twice:** `mg_stock_in` has one row per SAP line; `sending` is written before MG is called, and after a lost
+  answer MG's documents are searched for the reference first. One run at a time (database lock).
+* **Never back into SAP:** with MG's own SAP sending on, an import becomes a goods receipt in SAP — the same goods twice.
+  `/api/boot` says whether it is on; on or unknown → nothing goes in and the admin is told.
+* **SAP cancels a document later** → the admin is told once; the goods are taken out of MG by a person.
+* **Cost is not sent** (`supply` stays as it is, 0 on a new card): MG's profit figures are wrong until the owner decides
+  whether the shop may see cost and at which rate (SAP keeps it in USD).
+
+**Start.** (1) MG: shops made, opening stock loaded. (2) MG user with a role of «View catalog», «Edit catalog», «View
+warehouse documents», «Imports and purchase orders» (+ «View all sales» for `/mgsap`) — not the owner's account. (3)
+Render, mgmg-api: `MG_SHOP_URL`, `MG_SHOP_LOGIN`, `MG_SHOP_PASSWORD`, `MG_SAP_WAREHOUSES`. (4) `/mgkirim` shows ✅, then
+**▶️ Шу пайтдан ёқиш** right after the opening stock is in: everything SAP had sent by then is marked `before` and never
+goes in. It refuses while the last SAP push is older than 3 h. ⏸ stops; ▶️ Давом этиш also brings what came meanwhile;
+🔄 Шу пайтдан бошлаш starts afresh (after MG's data was reset).
+
+**Tested 22.12** end to end on this machine against MG `bc8131f` and a throwaway database (27 checks: right goods and
+shops, lost answers, three runs at once, MG's sending on, pause, a refused draft, the till refusing an unpriced item).
+Not yet run against the live MG.
+
+Open: G.A._02 (Tanita, sold at Abay) needs its own MG shop or it is left out (one MG shop = one warehouse); are retail
+so'm prices kept in a SAP price list (then a gateway tool could fill new cards' prices)?
+
+## MG → SAP: status
 
 **Status (2026-12-21): ready as DRAFTS. Nothing is sent to SAP.** The owner: «we built our own Billz
 (emjiemai/mg) … from there we enter sales and it automatically enters to SAP B1 … BE CAREFUL BECAUSE EVERY
@@ -77,6 +130,13 @@ drafts. Before it is switched on:
 3. **Reach:** MG runs on Render, SAP on the office network — don't open the Service Layer to the internet.
 4. **Double stock:** goods reach the shop by SAP transfers; an MG import without a supplier becomes a SAP goods receipt.
 5. Journal entries, supplier payments and new SAP customers — accounting's books, their agreement first; test company.
+
+**Checked again on `bc8131f` (22.12): `server/sap.ts` is unchanged, so all five points stand.** What is new there: daily
+cash sheet, stock and order views, bulk edit, file import into stock or a draft order, reports to the developer; 52
+tests pass. The **SAP page was taken out of the menu**, so nobody can switch the sending on or type the accounts from the
+screens. Only Cash, Uzcard, Humo, Click and Payme exist on a new MG; Mastercard, Visa, UnionPay, Paynet and Uzum pay have
+to be added in Settings. To run both directions one day MG also needs: a mark on imports that came from SAP
+(`documents.source`) that keeps them out of `sap_queue`, and a field in `/api/boot` saying it can do that.
 
 ## SAP accounts for MG's payment types and tills (checked 22.12 from `get_accounts`)
 

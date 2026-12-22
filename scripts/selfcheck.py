@@ -17518,6 +17518,147 @@ def test_mg_sap_drafts_1221() -> None:
     check_true("Admin Bot /mgsap", '["/mgsap"]' in admin and "_show_mg_sap" in admin)
 
 
+def test_mg_stock_in_1222() -> None:
+    """22.12.2026: goods SAP received at a shop's warehouse appear in MG by themselves (mg_shop/stock_in.py) — never
+    twice, never back into SAP, no price guessed, off until ▶️. Checked end to end the same day against MG bc8131f."""
+    print("SAP → MG: goods coming in (22.12.2026)")
+    import asyncio
+    import json
+    from datetime import date
+    from typing import Any
+
+    import httpx
+
+    from integrations.api import db_viewer
+    from integrations.mg_shop import stock_in as si
+    from integrations.mg_shop.writer import RIGHTS, MgRefused, MgStockWriter
+
+    root = Path(__file__).resolve().parents[1]
+    day = date(2026, 12, 22)
+
+    def line(n: int, item: str, kind: str = "transfer", whs: str = "05", src: str | None = "02", qty: float = 1, **kw) -> si.Line:
+        return si.Line(kind, 1234, n, 77, day, item, item, qty, whs, src, **kw)
+
+    check("reference and MG comment", (si.reference(line(0, "A"), 2), si.comment(line(0, "A"), "SAP-T1234-05-2")),
+          ("SAP-T1234-05-2", "SAP кўчириш №77 · 22.12.2026 [SAP-T1234-05-2]"))
+    new, moves = si.split_shop_moves([line(0, "A"), line(1, "B", src="G.A._01"), line(2, "C", src="G.A._01", state="sending"),
+                                      line(3, "D", kind="receipt", src=None)], ["G.A._01", "05"])
+    check("shop → shop transfers aren't new goods (one being sent is settled first)",
+          ([x.item for x in new], [x.item for x in moves]), (["A", "C", "D"], ["B"]))
+
+    def card(code: str, barcode: str = "", twice: bool = False, sold: bool = True) -> dict[str, Any]:
+        return {"code": code, "name": f"SAP {code}", "barcode": barcode, "barcode_twice": twice, "sold": sold}
+
+    cat = si.Catalog([
+        {"id": "1", "name": "by code", "sap_code": "A", "barcode": "9", "type": "product"},
+        {"id": "2", "name": "by barcode", "barcode": "111", "type": "product"},
+        {"id": "3", "name": "by sku", "sku": "it-c", "type": "product"},
+        {"id": "4", "name": "x", "sku": "TWO", "type": "product"}, {"id": "5", "name": "y", "sku": "TWO", "type": "product"},
+        {"id": "6", "name": "service", "barcode": "777", "type": "service"},
+        {"id": "7", "name": "variations", "sku": "VAR", "type": "product", "is_variative": 1}])
+    found = lambda c: ((cat.find(c)[0] or {}).get("id"), cat.find(c)[1])  # noqa: E731
+    check("found by SAP code, barcode, SKU = ItemCode; else a reason or «new»; never by name",
+          [found(card(*c)) for c in (("A", "111"), ("B", "111"), ("IT-C", ""), ("TWO", ""), ("S", "777"), ("VAR", ""), ("Z", "9"),
+                                     ("Q", "444", True), ("by barcode", "555"))],
+          [("1", None), ("2", None), ("3", None), (None, "sku_twice"), (None, "not_a_product"), (None, "not_a_product"),
+           (None, "barcode_other"), (None, "barcode_twice"), (None, None)])
+
+    shops = {"garmin abay": "G.A._01", "garmin minor": "05"}
+    boot = {"sap": False, "user": {"is_owner": False, "permissions": list(RIGHTS)},
+            "shops": [{"id": "s1", "name": "Garmin Abay"}, {"id": "s2", "name": "Garmin Minor "}]}
+    whs = {"01", "02", "05", "G.A._01"}
+    check("all in order: nothing stops it", si.stop_reason(boot, shops, whs), (None, []))
+    check("MG's own SAP sending on — or not said — stops it", [si.stop_reason({**boot, "sap": v}, shops, whs)[0] for v in (True, None)],
+          ["mg_sap_on", "mg_sap_on"])
+    check("a right, a shop, a warehouse missing, one warehouse twice: named", [
+        si.stop_reason({**boot, "user": {"permissions": ["products.view", "products.edit", "stock.view"]}}, shops, whs),
+        si.stop_reason({**boot, "shops": boot["shops"][:1]}, shops, whs), si.stop_reason(boot, shops, whs - {"05"}),
+        si.stop_reason(boot, {"garmin abay": "05", "garmin minor": "05"}, whs)],
+        [("rights", ["Imports and purchase orders"]), ("no_shop", ["garmin minor"]), ("no_warehouse", ["05"]), ("whs_twice", ["05"])])
+
+    calls: list[tuple[str, str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        body = json.loads(request.content) if request.content else None
+        calls.append((request.method, path, body))
+        if path == "/api/catalog":
+            return httpx.Response(200, json={"products": [{"id": "p1", "name": "Watch A", "barcode": "111", "type": "product", "retail": 5,
+                                                           "archived": 0}]})
+        if path == "/api/products":
+            return httpx.Response(200, json={"id": "p-new"})
+        if path == "/api/documents" and any(i["qty"] == 13 for i in body["items"]):
+            return httpx.Response(400, json={"error": "refused"})
+        if path == "/api/documents":
+            return httpx.Response(200, json={"id": "d1"})
+        return httpx.Response(200, json={"ok": True})
+
+    log_: list[tuple[str, str, int]] = []
+
+    async def fake_mark(lines, state, *, reason=None, ref=None, mg_doc=None) -> None:
+        log_.append((state, reason or ref or "", len(calls)))
+
+    async def fake_number(_line) -> int:
+        return 1
+
+    async def one(group: list[si.Line], cards: dict[str, dict[str, Any]]) -> si.Result:
+        res = si.Result()
+        async with MgStockWriter("http://127.0.0.1:4173", "sap", "pw", transport=httpx.MockTransport(handler)) as mg:
+            await si._one_document(mg, group, "s1", "Garmin Abay", si.Catalog(await mg.shop_catalog("s1")), cards, res)
+        return res
+
+    real = si._mark, si._next_number
+    si._mark, si._next_number = fake_mark, fake_number
+    try:
+        cards = {"A": card("A", "111"), "C": card("C", "333"), "X": card("X", "555", sold=False)}
+        res = asyncio.run(one([line(0, "A", qty=3), line(1, "A", qty=2), line(2, "C", qty=4), line(3, "X"), line(4, "N")], cards))
+        sent = [c for c in calls if c[0] == "POST" and c[1] not in ("/api/login", "/api/logout")]
+        check("one import: same goods added up, no price or cost sent, then closed", [(p, b) for _, p, b in sent], [
+            ("/api/products", {"name": "SAP C", "sku": "C", "barcode": "333", "no_barcode": False, "retail": 0, "archived": 1}),
+            ("/api/documents", {"type": "import", "shop_id": "s1", "comment": "SAP кўчириш №77 · 22.12.2026 [SAP-T1234-05-1]",
+                                "items": [{"product_id": "p1", "qty": 5.0}, {"product_id": "p-new", "qty": 4.0}]}),
+            ("/api/documents/d1/finish", {})])
+        at = next(i for i, c in enumerate(calls) if c[1] == "/api/documents")
+        check("«sending» is written before MG is asked, «sent» only after it closed the document",
+              [(state, "before" if n <= at else "after") for state, _, n in log_ if state in ("sending", "sent")],
+              [("sending", "before"), ("sent", "after")])
+        check("the rest of the document waits, each with its reason", dict(res.held), {"not_for_sale": ["X"], "no_card": ["N"]})
+        check("new item named: no price, hidden from the till", res.inactive, ["SAP C"])
+        log_.clear()
+        res = asyncio.run(one([line(0, "A", qty=13)], cards))
+        check("MG says no: held, not sent", ([x[0] for x in log_], res.docs, dict(res.held)),
+              (["sending", "held"], [], {"mg_refused": ["A (refused)"]}))
+    finally:
+        si._mark, si._next_number = real
+
+    src = (root / "integrations" / "mg_shop" / "writer.py").read_text(encoding="utf-8")
+    check("the writer's only calls: product, import, close", sorted(set(re.findall(r'_send\(f?"([^"]+)"', src))),
+          ["/api/documents", "/api/documents/{quote(doc_id, safe='')}/finish", "/api/products"])
+    check_true("a refusal is told from a lost answer", issubclass(MgRefused, Exception) and "exc:  # no answer" in src)
+    res = si.Result(stop="rights", stop_names=["Edit <x>"], inactive=["Watch"], cancelled=["кўчириш №5"])
+    text = si.notice(res) or ""
+    check_true("the admin's notice: what to do, escaped, no figures", "Edit &lt;x&gt;" in text and "Watch" in text and "№5" in text)
+    check("nothing to do → no message", si.notice(si.Result(docs=[("Garmin Abay", "transfer", 5, 24)])), None)
+    push = lambda sw: [b["callback_data"] for row in si.buttons(sw)["inline_keyboard"] for b in row]  # noqa: E731
+    check("buttons: never on / on / paused", [push(None), push({"enabled": True}), push({"enabled": False})],
+          [["mgi:new"], ["mgi:now", "mgi:off"], ["mgi:on", "mgi:new"]])
+    empty = {"sent": {"docs": 0, "lines": 0, "last": None}, "held": [], "month": {"docs": 2, "lines": 93}}
+    check_true("/mgkirim before ▶️: only new documents, the opening stock first",
+               "фақат шундан кейинги" in si.overview(None, shops, None, empty, (None, [], [])) and "⏸ Ўчиқ" in si.overview(None, shops, None, empty, (None, [], [])))
+    mod = (root / "integrations" / "mg_shop" / "stock_in.py").read_text(encoding="utf-8")
+    check_true("documents MG itself made in SAP never come back", "!~ '^MG( #|-)'" in mod)
+    check_true("one run at a time, across instances", "pg_try_advisory_xact_lock" in mod)
+    check("every reason has its words", sorted(set(re.findall(r'"(shop_move|no_card|not_for_sale|barcode_twice|barcode_other|sku_twice|'
+                                                             r'not_a_product|mg_refused|draft_left)"', mod)) - set(si.HOLDS)), [])
+    schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    check_true("schema: one row per SAP line; no switch row = off", "PRIMARY KEY (kind, doc_entry, line_num)" in
+               schema.split("CREATE TABLE IF NOT EXISTS mg_stock_in", 1)[1].split(");", 1)[0] and "mg_stock_switch" in schema)
+    check_true("/db: closed (SAP's stock lines)", not {"mg_stock_in", "mg_stock_switch"} & db_viewer.TECHNICAL_TABLES)
+    app = (root / "integrations" / "api" / "app.py").read_text(encoding="utf-8")
+    admin = (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
+    check_true("API loop and Admin Bot /mgkirim", "stock_in.tick()" in app and '"/mgkirim"' in admin and 'action == "mgi"' in admin)
+
+
 def test_focus_plan_1221() -> None:
     """21.12.2026: the Boss's 7-day plan, only its work-focus part — asked WITH the daily report (the owner's second
     version), the answer added to the report; no monitoring, no KPI; trial = the owner only; and no morning pictures."""
@@ -17848,6 +17989,7 @@ def main() -> int:
         test_focus_plan_1221,
         test_mg_sap_drafts_1221,
         test_sap_accounts_1221,
+        test_mg_stock_in_1222,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

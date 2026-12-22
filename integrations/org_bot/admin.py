@@ -270,6 +270,8 @@ async def handle_admin_message(message: dict[str, Any], run_id: uuid.UUID) -> st
         return await _show_focus_plan(run_id)
     if text.split()[:1] == ["/mgsap"]:  # MG receipts → SAP document drafts, never sent (mg_shop, 21.12)
         return await _show_mg_sap(text, run_id)
+    if text.split()[:1] and text.split()[0] in ("/mgkirim", "/мгкирим"):  # goods SAP received → MG (stock_in.py, 22.12)
+        return await _show_mg_stock_in(run_id)
     if text in DUTIES_COMMANDS:
         from integrations.org_bot import duties, duty_tasks
 
@@ -1310,6 +1312,38 @@ async def _show_mg_sap(text: str, run_id: uuid.UUID) -> str:
     return "mg_sap_shown"
 
 
+async def _show_mg_stock_in(run_id: uuid.UUID) -> str:
+    """/mgkirim: goods SAP received at the shops' warehouses → MG imports: state, checks, what waits; ▶️ / ⏸ / 🔁."""
+    from integrations.mg_shop import stock_in
+
+    text, keyboard = await stock_in.screen()
+    async with TelegramBot(agent=AGENT, run_id=run_id, bot_token=settings.admin_bot_telegram_bot_token.get_secret_value(),
+                           default_chat_id=settings.admin_bot_telegram_chat_id) as bot:
+        await bot.send_message(text, reply_markup=keyboard)
+    return "mg_stock_in_shown"
+
+
+async def _set_mg_stock_in(target: str, query_id: str, decided_by: str, callback: dict[str, Any], run_id: uuid.UUID) -> str:
+    from integrations.mg_shop import stock_in
+
+    if target == "now":
+        await _answer(query_id, "🔁 Текширилмоқда…")
+        res = await stock_in.run(run_id, force=True)
+        text = stock_in.notice(res)
+        if text:
+            await tell_admin(text, run_id)
+    elif target in ("new", "on", "off"):
+        refused = await stock_in.set_switch(target, decided_by, run_id)
+        if refused:
+            await _answer(query_id, stock_in.REFUSED[refused])
+            return f"mg_stock_in_{refused}"
+        await _answer(query_id, "⏸ Тўхтатилди" if target == "off" else "▶️ Ёқилди")
+    else:
+        return "mg_stock_in_unknown"
+    await _edit(callback, *(await stock_in.screen()), run_id)
+    return f"mg_stock_in_{target}"
+
+
 async def _show_focus_plan(run_id: uuid.UUID) -> str:
     """/haftalik: state, today's three questions, the plan's roles → ours, and 🧪 / ▶️ / ⏸ (no answers, no names)."""
     from integrations.common.timeutil import today_local
@@ -1711,6 +1745,9 @@ async def handle_admin_callback(callback: dict[str, Any], run_id: uuid.UUID) -> 
 
     if action == "fqs":  # /haftalik: the 7-day plan's focus questions 🧪 / ▶️ / ⏸ (focus_plan.py, 2026-12-21)
         return await _set_focus_plan(target_id, clicker, query_id, decided_by, callback, run_id)
+
+    if action == "mgi":  # /mgkirim: goods SAP received → MG ▶️ / ⏸ / 🔁 (mg_shop/stock_in.py, 2026-12-22)
+        return await _set_mg_stock_in(target_id, query_id, decided_by, callback, run_id)
 
     if action == "dsw":  # /vazifalar: the daily cards from the register ⏸ / ▶️ (duty_tasks.py, 2026-11-02)
         from integrations.org_bot import duty_tasks

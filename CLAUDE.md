@@ -65,7 +65,12 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   and accounting answer spec 42's questions. Don't add a sender without that. **MG has its own SAP sender** (a friend's
   commit 3419f8c, off by default): only ONE route may post; its review (no `DocCurrency` while SAP's local currency is
   USD, serial-numbered items, Render can't reach SAP on the LAN, double stock from imports) is in spec 42. Gateway tool
-  `get_accounts` (OACT, no balances) checks the accounts MG is set up with.
+  `get_accounts` (OACT, no balances) checks the accounts MG is set up with. MG `bc8131f` (22.12): sender unchanged.
+- **SAP → MG goods coming in** (2026-12-22, the owner, `mg_shop/stock_in.py` + `writer.py`, spec 42): SAP lines into the
+  shops' warehouses (`stock_moves`; the shops get goods by **transfer** from 01 / 02, never by a supplier receipt) → a
+  finished import in MG, API loop 5 min; Admin Bot `/mgkirim` ▶️ from now / ⏸ / 🔁, **off until ▶️**. Unknown items = inactive
+  card, no price (the till would sell price 0 for 0). `mg_stock_in` = one row per SAP line, never twice; stops while MG's own
+  SAP sending is on (it would go back to SAP). `client.py` stays read-only; only `writer.py` writes to MG (3 calls).
 - **Database review** (2026-10-17, `agents/db-review/`, `docs/agent-specs/24-db-review.md`, Admin Bot `/baza`): the bot's own
   tables only, safe UPDATE fixes, counts to IT. **Report calendar**: the Director's `/hisobotlar` (PNG).
 - IT's technical report (`agents/tech-report/`, last in the 08:00 job, Admin Bot `/texnik`): connections,

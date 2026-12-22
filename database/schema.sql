@@ -2249,3 +2249,30 @@ CREATE TABLE IF NOT EXISTS mg_sap_drafts (
     built_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS mg_sap_drafts_day ON mg_sap_drafts (day);
+
+-- SAP → MG: goods SAP received at a shop's warehouse become imports in MG (2026-12-22, integrations/mg_shop/stock_in.py,
+-- spec 42). One row per SAP document line (the same key as stock_moves) and what was done with it, so nothing goes in
+-- twice: before = SAP had it when ▶️ was pressed (MG's opening stock covers it); sending = MG was asked, the answer isn't
+-- settled yet; sent; held = waits, with the reason. Closed on /db. mg_stock_switch: no row = never switched on.
+CREATE TABLE IF NOT EXISTS mg_stock_in (
+    kind        TEXT         NOT NULL,
+    doc_entry   BIGINT       NOT NULL,
+    line_num    INTEGER      NOT NULL,
+    state       TEXT         NOT NULL CHECK (state IN ('before', 'sending', 'sent', 'held')),
+    reason      TEXT,                                -- held: why; sent: cancelled_in_sap / cancelled_in_mg
+    ref         TEXT,                                -- SAP-T1234-05-1, also in the MG document's comment
+    mg_doc      TEXT,                                -- MG document id
+    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    PRIMARY KEY (kind, doc_entry, line_num)
+);
+CREATE INDEX IF NOT EXISTS mg_stock_in_open ON mg_stock_in (state) WHERE state IN ('sending', 'held');
+CREATE TABLE IF NOT EXISTS mg_stock_switch (
+    id          BOOLEAN      PRIMARY KEY DEFAULT TRUE CHECK (id),
+    enabled     BOOLEAN      NOT NULL,
+    from_day    DATE         NOT NULL,               -- documents dated earlier are old data, not new goods
+    started_at  TIMESTAMPTZ  NOT NULL DEFAULT now(), -- the last «from now»
+    stop        TEXT,                                -- why nothing goes in now, as last told to the admin
+    stop_names  TEXT[]       NOT NULL DEFAULT '{}',
+    set_by      TEXT         NOT NULL,
+    set_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
+);

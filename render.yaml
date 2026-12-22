@@ -212,7 +212,9 @@ envVarGroups:
         sync: false
       # MG, our own shop system (emjiemai/mg), read-only -> SAP document DRAFTS
       # only (integrations/mg_shop/, spec 42): the MG address, a user whose role
-      # has only "View all sales" + "View catalog", and the SAP mapping.
+      # has only "View all sales" + "View catalog", and the SAP mapping. For goods
+      # SAP received -> MG (stock_in.py, on/off on Admin Bot /mgkirim) the role also
+      # needs "Edit catalog", "View warehouse documents", "Imports and purchase orders".
       - key: MG_SHOP_URL
         sync: false
       - key: MG_SHOP_LOGIN

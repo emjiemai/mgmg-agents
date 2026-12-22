@@ -179,6 +179,12 @@ async def _report_close_loop() -> None:
             await scheduler.tick(now_local())
         except Exception as exc:  # noqa: BLE001 — the next round (inside the window) tries again
             log.error("Scheduled jobs failed to start: {}", type(exc).__name__)
+        try:  # goods SAP received at a shop's warehouse → an import in MG (mg_shop/stock_in.py, 2026-12-22) — when it's on
+            from integrations.mg_shop import stock_in
+
+            await stock_in.tick()
+        except Exception as exc:  # noqa: BLE001 — the next round goes on from where it stopped
+            log.error("SAP → MG goods failed: {}", type(exc).__name__)
         try:  # 15:00: the B2B lead tracker's follow-up (lead_tracker.py, 2026-10-28) — when it's on
             from integrations.org_bot import lead_tracker
 

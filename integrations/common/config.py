@@ -147,7 +147,8 @@ class Settings(BaseSettings):
     # Our own till (repo emjiemai/mg), READ-ONLY: its receipts become SAP document DRAFTS that are only stored and
     # counted (Admin Bot /mgsap). Nothing is ever sent to SAP from this code — every SAP sales document is a tax event;
     # what gets entered is the owner's and accounting's decision (the questions: spec 42). The MG user is made in MG
-    # with a role of «View all sales» + «View catalog» only.
+    # with a role of «View all sales» + «View catalog» only; for goods SAP received → MG (stock_in.py, 2026-12-22,
+    # ▶️ on Admin Bot /mgkirim) also «Edit catalog», «View warehouse documents», «Imports and purchase orders».
     mg_shop_url: str = ""                        # https://… of the MG service
     mg_shop_login: str = ""
     mg_shop_password: SecretStr = SecretStr("")

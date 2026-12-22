@@ -14,7 +14,8 @@ the repo (server/app.ts) on 2026-12-21:
 
 The MG user for this is made in MG (Settings → roles) with **only** «View all sales» + «View catalog»: it cannot sell,
 return or change anything. On top of that this client has no writing method: after ``/api/login`` it only GETs (and
-``/api/logout`` ends its own session at the end) — nothing is ever written to MG.
+``/api/logout`` ends its own session at the end). Since 2026-12-22 goods SAP received are put into MG by a separate class
+(``writer.py``, used by ``stock_in.py`` alone); with it on, the same MG user also needs its four rights.
 """
 
 from __future__ import annotations

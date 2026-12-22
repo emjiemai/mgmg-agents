@@ -136,6 +136,7 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
+- 2026-12-22 (2): SAP → MG goods coming in (spec 42) — receipts / transfers into the shops' warehouses become MG imports; Admin Bot /mgkirim, off until ▶️ (needs MG_SHOP_* + MG_SAP_WAREHOUSES and MG's opening stock). MG bc8131f reviewed.
 - 2026-12-22: fix — kind `accounts` allowed by sap_gateway_snapshots' CHECK (first push got 500); selfcheck guards every pushed kind.
 - 2026-12-21 (4): SAP gateway get_accounts (chart of accounts, no balances) + payments' accounts — to check MG's payment-type accounts; MG's own SAP sender reviewed (spec 42).
 - 2026-12-21 (3): MG → SAP drafts (spec 42) — our own shop system's receipts → SAP A/R invoice / credit note drafts, read-only, nothing posted; Admin Bot /mgsap. SAP push back (no-admin zip, 92-day catch-up).
