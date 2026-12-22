@@ -62,7 +62,7 @@ STOPS = {
     "not_configured": "Render'да MG_SHOP_URL, MG_SHOP_LOGIN, MG_SHOP_PASSWORD керак",
     "settings": "Render'да созлама етишмайди",
     "unreachable": "MG жавоб бермаяпти",
-    "rights": "MG фойдаланувчисида ҳуқуқ етишмайди: «View all sales»",
+    "rights": "MG фойдаланувчисида ҳуқуқ етишмайди. MG → Settings → роль: «View all sales» белгилансин",
     "mg_sap_on": "MG'нинг ўз SAP юборувчиси ёқиқ: сотув SAP'га икки марта тушарди. Ўчирилсин",
     "no_shop": "MG'да бундай дўкон топилмади (MG_SAP_WAREHOUSES)",
     "number_twice": "Бу чек рақами SAP'га аввал юборилган, лекин MG'да бошқа чек. Улар юборилмади, қўлда текширилсин",
@@ -394,6 +394,9 @@ def buttons(sw: dict[str, Any] | None, failed: int = 0) -> dict[str, Any]:
     return {"inline_keyboard": [[b("▶️ Ёқиш", "ask")]]}
 
 
+NOT_ON = "❗️ <b>Ёқилмади.</b> Сабаби ⛔ қаторида. Тузатгач, ▶️ ни яна босинг.\n\n"
+
+
 def overview(sw: dict[str, Any] | None, counts: dict[str, int], problems: list[dict[str, Any]], stop: str | None,
              names: list[str]) -> str:
     from integrations.common.timeutil import to_local
@@ -430,7 +433,9 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
 
     if target in ("new", "on"):
         stop, names = await check()
-        if stop:
+        if stop:  # recorded too: the pop-up is gone in a second (22.12: «i pressed it, nothing changed»)
+            await log_action(agent=AGENT, action=f"switch_{target}_refused", target_system="postgres", status="failure", run_id=run_id,
+                             mode="write", error_message=f"{stop}: {', '.join(names)}"[:300])
             return re.sub(r"<[^>]+>", "", _stop_line(stop, names))[:190]
     if target == "new":
         await execute("INSERT INTO mg_gate_switch (id, enabled, set_by) VALUES (TRUE, TRUE, %s) ON CONFLICT (id) DO UPDATE SET "

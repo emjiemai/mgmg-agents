@@ -33,6 +33,7 @@ they will do it in SAP manually, it is not our work».
 * **Office program** `scripts/mg-setup/mg-sales-gate.mjs`, in the `mgmg-sap` folder on a computer that reaches SAP (Render can't): reads the
   server and company from `gateway\.env`, our address and secret from `push\push-settings.ps1`; asks for a SAP Business One user, keeps it
   in memory only. It must stay open; closed for 45 min while something waits → the admin is told once (09–21).
+* **▶️ refused** (a setting, a right, MG's own sender): the reason stays on the screen and in `agent_actions` (`switch_new_refused`).
 * **Start:** Render `MG_SAP_CARD_CODE` (SAP's walk-in customer) → `--check` on the office computer → `/mgsotuv` ▶️ → the program without
   `--check`. From then on nobody types MG's sales into SAP by hand.
 

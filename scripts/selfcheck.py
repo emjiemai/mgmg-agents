@@ -17704,6 +17704,9 @@ def test_mg_gate_1222() -> None:
           [w for w in ("қоралама", "бухгалтер", "ҚҚС", "Товар", "қўлда") if w not in gate.ASK], [])
     check("callback data fits Telegram", [b["callback_data"] for k in (gate.ask_buttons(), gate.buttons({"enabled": True}, 1), gate.buttons({"enabled": False}))
                                           for r in k["inline_keyboard"] for b in r if len(b["callback_data"]) > 64], [])
+    check_true("▶️ refused: the screen itself says so and why, and it is recorded", "gate.NOT_ON + text" in (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
+               and "_refused" in (root / "integrations" / "mg_shop" / "gate.py").read_text(encoding="utf-8")
+               and "MG_SAP_CARD_CODE" in gate.overview(None, {}, [], "settings", ["MG_SAP_CARD_CODE"]))
     check("a result that isn't a short list is refused", asyncio.run(gate.exchange({"results": "x"}))["ok"], False)
     check("document numbers the office program may answer for", [bool(gate.REF.match(x)) for x in ("MG-1", "MG-12-R", "MG-1; x", "X-1", "MG-")],
           [True, True, False, False, False])
