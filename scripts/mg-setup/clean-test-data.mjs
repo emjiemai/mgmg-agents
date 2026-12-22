@@ -3,7 +3,8 @@
 //   node /tmp/clean.mjs delete <code>    saves a copy beside the database, then deletes; the code is printed by the first
 //                                        command and changes when the data does, so nothing unseen is deleted
 // Deleted: products, stock, documents, receipts, money records, customers. Kept: shops, employees and logins, roles, tills,
-// payment types, categories, brands, suppliers, promotions, gift card list, settings, activity log.
+// payment types, categories, brands, suppliers, promotions, gift card list, settings, activity log - and every SIGNED daily cash
+// sheet: MG's database refuses to remove one (trigger cash_days_stay), and this script leaves that lock alone.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -24,7 +25,9 @@ const GROUPS = {
 const KEPT = ['shops', 'users', 'roles', 'cashboxes', 'payment_types', 'categories', 'brands', 'suppliers', 'promos', 'gift_cards', 'loyalty', 'fin_categories'];
 const have = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((x) => x.name));
 const tables = Object.values(GROUPS).flat().filter((t) => have.has(t));
-const count = (t) => (have.has(t) ? db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n : 0);
+const only = (t) => (t === 'cash_days' ? ' WHERE signed_at IS NULL' : '');
+const count = (t) => (have.has(t) ? db.prepare(`SELECT COUNT(*) n FROM ${t}${only(t)}`).get().n : 0);
+const signed = () => (have.has('cash_days') ? db.prepare('SELECT COUNT(*) n FROM cash_days WHERE signed_at IS NOT NULL').get().n : 0);
 const counts = () => tables.map((t) => `${t}:${count(t)}:${db.prepare(`SELECT COALESCE(MAX(rowid),0) m FROM ${t}`).get().m}`).join('|');
 const fingerprint = () => createHash('sha256').update(counts()).digest('hex').slice(0, 6);
 const total = () => tables.reduce((s, t) => s + count(t), 0);
@@ -36,7 +39,7 @@ if (command !== 'delete') {
   show('Receipts', 'SELECT o.number, o.type, substr(o.at,1,16) at, s.name shop, u.name cashier FROM orders o JOIN shops s ON s.id=o.shop_id JOIN users u ON u.id=o.cashier_id ORDER BY o.at DESC LIMIT 30');
   show('Products', 'SELECT name, sku, barcode FROM products ORDER BY created_at DESC LIMIT 30');
   show('Documents', 'SELECT d.type, d.number, d.status, substr(d.created_at,1,16) at, s.name shop FROM documents d JOIN shops s ON s.id=d.shop_id ORDER BY d.created_at DESC LIMIT 30');
-  console.log(`\nWill be KEPT:\n  ${KEPT.map((t) => `${t} ${count(t)}`).join(', ')}, settings, activity log`);
+  console.log(`\nWill be KEPT:\n  ${KEPT.map((t) => `${t} ${count(t)}`).join(', ')}, signed cash sheets ${signed()}, settings, activity log`);
   console.log(total() ? `\nNothing was changed. If all of the first list is test data:\n\n  node ${process.argv[1]} delete ${fingerprint()}\n` : '\nNothing to delete.\n');
 } else {
   if (code !== fingerprint()) { console.error('The code does not match what is in the database now. Run it without "delete" and read the list again. Nothing was changed.'); process.exit(1); }
@@ -50,8 +53,8 @@ if (command !== 'delete') {
   try {
     if (code !== fingerprint()) throw new Error('something was added meanwhile');
     db.exec('PRAGMA defer_foreign_keys=ON');
-    for (const t of tables) db.exec(`DELETE FROM ${t}`);
+    for (const t of tables) db.exec(`DELETE FROM ${t}${only(t)}`);
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); console.error(`Nothing was deleted: ${e.message}`); process.exit(1); }
-  console.log(`\nDone. Left in those tables: ${total()} rows. Kept: ${KEPT.map((t) => `${t} ${count(t)}`).join(', ')}.\nThe copy with the old data: ${copy}\nReload MG in the browser.\n`);
+  console.log(`\nDone. Left in those tables: ${total()} rows. Kept: ${KEPT.map((t) => `${t} ${count(t)}`).join(', ')}, signed cash sheets ${signed()}.\nThe copy with the old data: ${copy}\nReload MG in the browser.\n`);
 }

@@ -17710,6 +17710,8 @@ def test_mg_opening_1222() -> None:
           [t for t in ("users", "roles", "shops", "cashboxes", "payment_types", "settings", "sessions", "audit") if f"'{t}'" in groups], [])
     check_true("clean-up: a copy first, then the code of what was listed, all or nothing",
                clean.index("VACUUM INTO") < clean.index("DELETE FROM") and clean.count("code !== fingerprint()") == 2 and "ROLLBACK" in clean)
+    check_true("clean-up: a signed cash sheet stays, MG's lock on it isn't touched (22.12: «This day is signed»)",
+               "WHERE signed_at IS NULL" in clean and not re.search(r"DROP TRIGGER|writable_schema", clean))
     item = (root / "scripts" / "mg-setup" / "mg-test-item.mjs").read_text(encoding="utf-8")
     writes = set(re.findall(r"sap\('(?:POST|PATCH|PUT|DELETE)', [`']([A-Za-z]+)", item))
     check("SAP test: item cards only — no document, price or stock", (writes, bool(re.search(r"Invoices|InventoryGen|ItemPrices|JournalEntries|StockTransfer", item))),

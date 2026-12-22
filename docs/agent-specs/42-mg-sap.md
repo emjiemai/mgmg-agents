@@ -70,7 +70,8 @@ The owner, 22.12: «delete fake data from MG's database and then fill it with re
 ### Test data out, one test item into SAP (`scripts/mg-setup/`, its README has the steps)
 
 * `clean-test-data.mjs` — in MG's Render Shell: lists, then (second command, with the code of that list) copies the database and
-  deletes products, stock, documents, receipts, money, customers. Shops, people, roles, tills, payment types stay.
+  deletes products, stock, documents, receipts, money, customers. Shops, people, roles, tills, payment types stay — and signed
+  daily cash sheets: MG's database refuses to remove one (22.12: «This day is signed», nothing deleted), the lock stays.
 * `mg-test-item.mjs` — the owner, 22.12: «when i enter product to MG it lands to SAP, real one. they let us to test it». MG itself
   can't: its sender never makes items and can't reach SAP. Run by a person on an office computer: takes the one MG product
   whose SKU starts with `TEST` and creates its **item card** through SAP's Service Layer after YES — inactive, no price, quantity
