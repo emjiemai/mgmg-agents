@@ -5,7 +5,43 @@ Two directions, kept apart:
 | | State (22.12) |
 | --- | --- |
 | **SAP → MG: goods coming in** (section below) | built, off until ▶️ on Admin Bot `/mgkirim`; writes only to MG |
-| **MG → SAP: sales** (the rest of this page) | drafts only, nothing is sent to SAP |
+| **MG → SAP: sales** (the gate, next section) | built 22.12, off until ▶️ on Admin Bot `/mgsotuv`; lands as SAP **drafts**, accounting adds the real document |
+
+## MG → SAP: the sales gate (2026-12-22)
+
+The owner: «just build gate that enters sales to MG and it lands to SAP». Standing rules it keeps: «be careful because every entrance
+might cost, tax problem», «dont add any product there! it eats tax», and on VAT: «we dont need to touch anything related to 12% VAT,
+they will do it in SAP manually, it is not our work».
+
+    sale in MG → mgmg-api (`integrations/mg_shop/gate.py`) → `mg_gate` → office program → SAP «Drafts» → accounting: Add
+
+* **What lands:** a **document draft** of an A/R invoice (`DocObjectCode` 13), or of an A/R credit memo (14) for a return; an exchange
+  makes both. SAP's help on document drafts: a draft «triggers neither a posting that changes quantities or values in the stock nor
+  changes in the accounting system». Accounting opens it, checks it, picks the serial numbers (24 of the 47 items sold in 14 days need
+  them; MG has none) and presses Add. The gate cannot add a real document, a payment, a customer or a product.
+* **In it:** walk-in customer, day, UZS, `NumAtCard` = `MG-<receipt №>` (`-R` for a return), salesperson when the name matches, items,
+  pieces, warehouse, the price the customer paid (`PriceAfterVAT`, SAP's name for the whole price). **No tax code, rate or VAT setting:**
+  SAP fills the tax from the item's card, accounting corrects it. Remarks: how it was paid, credit, gift card, cashback.
+* **When:** it follows changes. MG can't call us, so the office program asks every 20 s; each question makes the server look at MG's
+  newest receipts (one light request, one lasting sign-in) and only a new receipt sets anything going: about half a minute from the till
+  to SAP. The API loop (5 min) picks up receipts that came late and tries held ones again. True push would need a call from MG's side.
+* **Waits** (`held`, the admin is told once with the names): an item SAP doesn't know, a service / bundle, a shop with no warehouse.
+  It goes by itself once SAP knows the item. SAP refuses a draft → `failed`, SAP's words to the admin without sums, 🔁 on `/mgsotuv`.
+* **Never twice:** one row per document (`ref`); before each draft SAP's drafts and invoices / credit memos are searched for the
+  receipt number; after a lost answer it looks first. Offered again after 10 min without an answer.
+* **Only one route:** with MG's own SAP sending on (`/api/boot` → `sap`), or unknown, nothing is taken.
+* **Office program** `scripts/mg-setup/mg-sales-gate.mjs`, in the `mgmg-sap` folder on a computer that reaches SAP (Render can't): reads the
+  server and company from `gateway\.env`, our address and secret from `push\push-settings.ps1`; asks for a SAP Business One user, keeps it
+  in memory only. It must stay open; closed for 45 min while something waits → the admin is told once (09–21).
+* **Start:** Render `MG_SAP_CARD_CODE` (SAP's walk-in customer) → `--check` on the office computer → `/mgsotuv` ▶️ → the program without
+  `--check`. From then on nobody types MG's sales into SAP by hand.
+
+**Tested 22.12** on this machine: MG `bc8131f`, a throwaway database, the real office program, a **pretend** SAP (lost answer, dead line,
+SAP error, expired session, refusal, unknown item, exchange, two windows at once, MG's sender on, pause). **Not yet run against the real
+SAP:** the first draft should be opened by accounting before the shop relies on it.
+
+Open: when a draft is added, the Billz → SAP check (spec 17) sees an invoice with no Billz cheque; the gateway doesn't send `NumAtCard`, so
+it can't tell MG's invoices apart yet. A record of which drafts accounting added isn't kept.
 
 ## SAP → MG: goods coming in (2026-12-22)
 
@@ -100,7 +136,7 @@ is deliberately **not built** until the questions below are answered.
      day, `DocCurrency` UZS, `NumAtCard` = `MG-<receipt №>` (`-R` for the credit note), the salesperson when the
      seller's name matches a SAP salesperson;
    * lines: `ItemCode` (MG barcode = SAP `CodeBars` on exactly one sellable item, else MG SKU = `ItemCode`),
-     `Quantity`, the price after discount per unit (`PriceAfterVAT` if MG prices include VAT, `UnitPrice` if not),
+     `Quantity`, the price the customer paid per unit (`PriceAfterVAT`; VAT itself is accounting's, 22.12),
      `WarehouseCode` from `MG_SAP_WAREHOUSES`.
    * `MG_SAP_MODE=daily`: one document per shop and day instead (items added up, `NumAtCard` `MG-YYYYMMDD-<whs>`).
 3. Stores the newest build of each in `mg_sap_drafts` (status `ready` / `blocked`, closed on `/db`). No «sent» column.
@@ -111,7 +147,7 @@ This mirrors how the Garmin shop enters Billz cheques by hand today (SAP push of
 user in 14 days — one A/R invoice per cheque, UZS, warehouses G.A._01 / 05 / G.A._02, 29 of them on one walk-in
 customer, the salesperson set).
 
-**Blocked** = cannot be posted as it is: VAT rule not chosen, no walk-in customer code, a shop with no SAP
+**Blocked** = cannot be posted as it is: no walk-in customer code, a shop with no SAP
 warehouse, an item SAP doesn't know (or a service / bundle). **Needs a rule** (counted, never guessed): returns,
 sales on credit, gift cards, cashback, a named customer, a seller not in SAP, offline sales.
 
@@ -122,8 +158,7 @@ sales on credit, gift cards, cashback, a named customer, a seller not in SAP, of
 | `MG_SHOP_URL` | `https://mg-xxxx.onrender.com` | https only |
 | `MG_SHOP_LOGIN` / `MG_SHOP_PASSWORD` | | the read-only MG user |
 | `MG_SAP_WAREHOUSES` | `Abay=G.A._01;Minor=05` | MG shop names → SAP warehouses |
-| `MG_SAP_CARD_CODE` | | SAP walk-in customer |
-| `MG_SAP_PRICES_INCLUDE_VAT` | `yes` / `no` | empty = every draft blocked |
+| `MG_SAP_CARD_CODE` | | SAP walk-in customer (the shop's hand-made invoices mostly use «B2C клиенты») |
 | `MG_SAP_MODE` | `receipt` (default) / `daily` | |
 
 ## Questions before anything is posted (for the owner, accounting, the SAP partner)
@@ -133,7 +168,7 @@ sales on credit, gift cards, cashback, a named customer, a seller not in SAP, of
 2. **Fiscal receipts.** MG prints **non-fiscal** receipts (its own README: no OFD / online cash register). Is the
    fiscal receipt made elsewhere (the old Billz till, a virtual cash register)? A sale in SAP without a fiscal
    receipt — accounting's call.
-3. **VAT.** Do MG prices include VAT (12 %)? Which SAP tax group for retail?
+3. **VAT.** Answered 22.12: not our part, accounting does it in SAP by hand.
 4. **Customer.** Which SAP customer for walk-in buyers? Named MG customers: a SAP customer each, or the walk-in one?
 5. **Payments.** Cash / Uzcard / Humo / Click / Payme → which SAP accounts? Are incoming payments entered in SAP or
    only in 1C? Sales on credit, gift cards, cashback?
@@ -151,8 +186,8 @@ A friend added a sender to MG itself (`server/sap.ts`, off until switched on): s
 return → credit note + outgoing payment, exchanges through a clearing account, credit sales on their own SAP customer
 (created by MG), repayments, supplier receipts / returns, transfers, write-offs, stocktaking, and journal entries for
 income, expenses, cash collection, gift cards and shift differences. Duplicate-safe (looks for its `MG-…` reference
-before resending), one run at a time; 38 tests pass against a pretend SAP. **Only one route may post** — ours stays
-drafts. Before it is switched on:
+before resending), one run at a time; 38 tests pass against a pretend SAP. **Only one route may post** — ours is the
+gate above. Before MG's is switched on:
 
 1. **Currency:** no `DocCurrency` on any document, payment or journal line, while SAP's local currency is USD and all
    the shop's invoices are in UZS (90 of 90, 14 days) — so'm would be booked as dollars. «Load products» takes price

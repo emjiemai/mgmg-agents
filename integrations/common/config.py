@@ -144,9 +144,9 @@ class Settings(BaseSettings):
     billz_secret_token: SecretStr = SecretStr("")
 
     # --- MG shop system → SAP B1 drafts (2026-12-21, integrations/mg_shop/, spec 42) ---
-    # Our own till (repo emjiemai/mg), READ-ONLY: its receipts become SAP document DRAFTS that are only stored and
-    # counted (Admin Bot /mgsap). Nothing is ever sent to SAP from this code — every SAP sales document is a tax event;
-    # what gets entered is the owner's and accounting's decision (the questions: spec 42). The MG user is made in MG
+    # Our own till (repo emjiemai/mg): its receipts become SAP document DRAFTS: previewed on Admin Bot /mgsap, and with the
+    # sales gate on (/mgsotuv, gate.py, 2026-12-22, off until ▶️) put into SAP's «Drafts» by the office program. A person in
+    # accounting adds the real document — every SAP sales document is a tax event (the questions: spec 42). The MG user is made in MG
     # with a role of «View all sales» + «View catalog» only; for goods SAP received → MG (stock_in.py, 2026-12-22,
     # ▶️ on Admin Bot /mgkirim) also «Edit catalog», «View warehouse documents», «Imports and purchase orders».
     mg_shop_url: str = ""                        # https://… of the MG service
@@ -155,7 +155,6 @@ class Settings(BaseSettings):
     mg_sap_warehouses: str = ""                  # MG shop name → SAP warehouse: "Abay=G.A._01;Minor=05"
     mg_sap_card_code: str = ""                   # SAP customer code for walk-in buyers
     mg_sap_mode: str = "receipt"                 # "receipt" (one document per receipt, as entered today) or "daily"
-    mg_sap_prices_include_vat: str = ""          # "yes" / "no"; empty = not decided → every draft blocked
 
     # --- Billz → SAP check (agents/billz-sap-check, 2026-10-03) ---
     # Every shop cheque must reach SAP as an A/R invoice the same day. The SAP

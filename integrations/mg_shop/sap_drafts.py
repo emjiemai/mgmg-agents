@@ -13,7 +13,7 @@ days): one A/R invoice per cheque, in UZS, warehouse G.A._01 / 05 / G.A._02, mos
 salesperson set. ``MG_SAP_MODE=daily`` makes one document per shop and day instead (fewer documents).
 
 A draft is **blocked** while something it needs is missing (an item SAP doesn't know, a shop without a warehouse, no
-walk-in customer code, the VAT rule not chosen) and **ready** otherwise. «Ready» only means it would be complete — it
+walk-in customer code) and **ready** otherwise. «Ready» only means it would be complete — it
 still goes nowhere. Things that need a rule from accounting (credit, gift cards, cashback, returns, named customers,
 offline sales) are counted as questions, never guessed.
 """
@@ -36,7 +36,6 @@ MODES = ("receipt", "daily")
 
 # Missing → the draft is blocked (it could not be posted as it is).
 BLOCKS = {
-    "vat_undecided": "НДС қоидаси танланмаган (MG нархлари НДС биланми?)",
     "no_customer": "SAP'даги харидор коди йўқ (MG_SAP_CARD_CODE)",
     "no_warehouse": "SAP омбори белгиланмаган дўкон",
     "item_unmapped": "SAP'да топилмаган товар (штрих-код ёки SKU = ItemCode)",
@@ -63,7 +62,6 @@ class Mapping:
     sap_warehouses: frozenset[str]     # active WhsCodes in SAP
     card_code: str                     # SAP customer for walk-in buyers
     salespeople: dict[str, int]        # normalised SlpName → SlpCode
-    vat: str                           # "yes" / "no" / "" (not decided)
     mode: str = "receipt"
 
 
@@ -117,8 +115,9 @@ def item_code(product: dict[str, Any] | None, m: Mapping) -> str | None:
     return sku if sku in m.item_codes else None
 
 
-def _price_field(m: Mapping) -> str:
-    return "UnitPrice" if m.vat == "no" else "PriceAfterVAT"
+# The price the customer paid, whole. VAT is accounting's (the owner, 2026-12-22: «it is not our work»): no tax code, no
+# rate and no VAT setting anywhere here; SAP fills the tax by the item's own card and accounting corrects it there.
+PRICE_FIELD = "PriceAfterVAT"
 
 
 def _lines(items: Iterable[dict[str, Any]], products: dict[str, dict[str, Any]], whs: str | None, m: Mapping,
@@ -142,7 +141,7 @@ def _lines(items: Iterable[dict[str, Any]], products: dict[str, dict[str, Any]],
         q = round(qty[code], 3)
         if q <= 0:
             continue
-        line = {"ItemCode": code, "Quantity": q, _price_field(m): round(total[code] / q, 2)}
+        line = {"ItemCode": code, "Quantity": q, PRICE_FIELD: round(total[code] / q, 2)}
         if whs:
             line["WarehouseCode"] = whs
         out.append(line)
@@ -159,8 +158,6 @@ def _header(m: Mapping, day: date, ref: str, comment: str, slp: int | None) -> d
 
 def _common_blocks(m: Mapping, shop: str) -> tuple[str | None, dict[str, list[str]]]:
     blocks: dict[str, list[str]] = {}
-    if m.vat not in ("yes", "no"):
-        blocks["vat_undecided"] = []
     if not m.card_code:
         blocks["no_customer"] = []
     whs = m.warehouses.get(shop.strip().lower())
@@ -323,7 +320,7 @@ async def load_mapping() -> Mapping:
         items_by_barcode={b: next(iter(c)) for b, c in by_barcode.items() if len(c) == 1},
         item_codes=frozenset(codes), warehouses=parse_warehouses(settings.mg_sap_warehouses),
         sap_warehouses=frozenset(whs), card_code=settings.mg_sap_card_code.strip(), salespeople=slp,
-        vat=settings.mg_sap_prices_include_vat.strip().lower(), mode=mode if mode in MODES else "receipt")
+        mode=mode if mode in MODES else "receipt")
 
 
 async def store(drafts: list[Draft]) -> None:

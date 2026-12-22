@@ -272,6 +272,8 @@ async def handle_admin_message(message: dict[str, Any], run_id: uuid.UUID) -> st
         return await _show_mg_sap(text, run_id)
     if text.split()[:1] and text.split()[0] in ("/mgkirim", "/мгкирим"):  # goods SAP received → MG (stock_in.py, 22.12)
         return await _show_mg_stock_in(run_id)
+    if text.split()[:1] and text.split()[0] in ("/mgsotuv", "/мгсотув"):  # MG sales → SAP drafts (gate.py, 22.12)
+        return await _show_mg_gate(run_id)
     if text in DUTIES_COMMANDS:
         from integrations.org_bot import duties, duty_tasks
 
@@ -1323,6 +1325,37 @@ async def _show_mg_stock_in(run_id: uuid.UUID) -> str:
     return "mg_stock_in_shown"
 
 
+async def _show_mg_gate(run_id: uuid.UUID) -> str:
+    """/mgsotuv: MG sales → SAP document drafts: state, what waits and why; ▶️ (asked first) / ⏸ / 🔁."""
+    from integrations.mg_shop import gate
+
+    text, keyboard = await gate.screen()
+    async with TelegramBot(agent=AGENT, run_id=run_id, bot_token=settings.admin_bot_telegram_bot_token.get_secret_value(),
+                           default_chat_id=settings.admin_bot_telegram_chat_id) as bot:
+        await bot.send_message(text, reply_markup=keyboard)
+    return "mg_gate_shown"
+
+
+async def _set_mg_gate(target: str, query_id: str, decided_by: str, callback: dict[str, Any], run_id: uuid.UUID) -> str:
+    from integrations.mg_shop import gate
+
+    if target == "ask":
+        await _answer(query_id, "")
+        await _edit(callback, gate.ASK, gate.ask_buttons(), run_id)
+        return "mg_gate_asked"
+    if target in ("new", "on", "off", "retry"):
+        refused = await gate.set_switch(target, decided_by, run_id)
+        await _answer(query_id, refused or {"off": "⏸ Тўхтатилди", "retry": "🔁 Навбатга қайтди"}.get(target, "▶️ Ёқилди"))
+        if refused:
+            return "mg_gate_refused"
+    elif target == "show":
+        await _answer(query_id, "")
+    else:
+        return "mg_gate_unknown"
+    await _edit(callback, *(await gate.screen()), run_id)
+    return f"mg_gate_{target}"
+
+
 async def _load_mg_opening(by: str, run_id: uuid.UUID) -> None:
     from integrations.mg_shop import opening
 
@@ -1776,6 +1809,9 @@ async def handle_admin_callback(callback: dict[str, Any], run_id: uuid.UUID) -> 
 
     if action == "mgi":  # /mgkirim: goods SAP received → MG ▶️ / ⏸ / 🔁 (mg_shop/stock_in.py, 2026-12-22)
         return await _set_mg_stock_in(target_id, query_id, decided_by, callback, run_id)
+
+    if action == "mgg":  # /mgsotuv: MG sales → SAP drafts ▶️ / ⏸ / 🔁 (mg_shop/gate.py, 2026-12-22)
+        return await _set_mg_gate(target_id, query_id, decided_by, callback, run_id)
 
     if action == "dsw":  # /vazifalar: the daily cards from the register ⏸ / ▶️ (duty_tasks.py, 2026-11-02)
         from integrations.org_bot import duty_tasks

@@ -17409,7 +17409,7 @@ def test_mg_sap_drafts_1221() -> None:
     m = sd.Mapping(items_by_barcode={"753759": "GAR-FR265"}, item_codes=frozenset({"GAR-FR265", "TAN-545"}),
                    warehouses=sd.parse_warehouses("Garmin Abay = G.A._01; Garmin Minor=05"),
                    sap_warehouses=frozenset({"G.A._01", "05"}), card_code="C-RETAIL",
-                   salespeople={sd.norm_name("Азиза"): 7}, vat="yes")
+                   salespeople={sd.norm_name("Азиза"): 7})
     sale = {"id": "o1", "number": 101, "type": "SALE", "at": "2026-12-20T20:30:00.000Z", "shop": "Garmin Abay",
             "customer": None, "debt": None, "gift": 0, "cashback_used": 0, "offline": 0,
             "items": [{"kind": "sale", "product_id": "p1", "qty": 1, "total": 4_900_000, "seller": "Азиза"},
@@ -17445,11 +17445,9 @@ def test_mg_sap_drafts_1221() -> None:
     check("unknown item, a service, a shop with no warehouse → blocked, named",
           (d3.status, d3.blocks), ("blocked", {"no_warehouse": ["Garmin Malika"], "item_unmapped": ["Unknown <watch>"],
                                                "not_an_item": ["Engraving"]}))
-    undecided = sd.Mapping(**{**m.__dict__, "vat": "", "card_code": ""})
-    check("VAT rule or walk-in customer not chosen → every draft blocked",
-          sorted(sd.receipt_drafts(sale, products, undecided)[0].blocks), ["no_customer", "vat_undecided"])
-    no_vat = sd.Mapping(**{**m.__dict__, "vat": "no"})
-    check_true("prices without VAT → UnitPrice", "UnitPrice" in sd.receipt_drafts(sale, products, no_vat)[0].payload["DocumentLines"][0])
+    undecided = sd.Mapping(**{**m.__dict__, "card_code": ""})
+    check("walk-in customer not chosen → every draft blocked", sorted(sd.receipt_drafts(sale, products, undecided)[0].blocks),
+          ["no_customer"])
     daily = sd.Mapping(**{**m.__dict__, "mode": "daily"})
     dd = sd.build([sale, exchange], products, daily)
     check("daily: one invoice + one credit note for the shop's day (case of the shop name ignored)",
@@ -17512,8 +17510,8 @@ def test_mg_sap_drafts_1221() -> None:
     check_true("schema: mg_sap_drafts, with no «sent» column", "status" in block and "sent" not in block.lower())
     check_true("/db: the drafts stay closed (sales figures)", "mg_sap_drafts" not in db_viewer.TECHNICAL_TABLES)
     s = Settings(_env_file=None)
-    check("settings default: not connected, one document per receipt, VAT undecided",
-          (s.mg_shop_url, s.mg_sap_mode, s.mg_sap_prices_include_vat), ("", "receipt", ""))
+    check("settings default: not connected, one document per receipt, no VAT setting (accounting's work, 22.12)",
+          (s.mg_shop_url, s.mg_sap_mode, [k for k in Settings.model_fields if k.startswith("mg_") and "vat" in k]), ("", "receipt", []))
     admin = (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
     check_true("Admin Bot /mgsap", '["/mgsap"]' in admin and "_show_mg_sap" in admin)
 
@@ -17657,6 +17655,87 @@ def test_mg_stock_in_1222() -> None:
     app = (root / "integrations" / "api" / "app.py").read_text(encoding="utf-8")
     admin = (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
     check_true("API loop and Admin Bot /mgkirim", "stock_in.tick()" in app and '"/mgkirim"' in admin and 'action == "mgi"' in admin)
+
+
+def test_mg_gate_1222() -> None:
+    """22.12.2026: MG sales land in SAP as document DRAFTS (mg_shop/gate.py + scripts/mg-setup/mg-sales-gate.mjs). Off until
+    ▶️; never a real document, a product or a VAT field; no sums to IT. Run end to end the same day on this machine: MG
+    bc8131f, the office program and a pretend SAP (lost answers, dead lines, expired sessions, two windows, a refusal)."""
+    print("MG sales → SAP drafts: the gate (22.12.2026)")
+    import asyncio
+    import shutil
+    import subprocess
+    import tempfile
+
+    from fastapi import FastAPI
+    from starlette.testclient import TestClient
+
+    from integrations.api import app as api
+    from integrations.api import db_viewer
+    from integrations.mg_shop import gate
+    from integrations.mg_shop import sap_drafts as sd
+
+    root = Path(__file__).resolve().parents[1]
+    receipt = {"id": "o1", "number": 7, "at": "2026-12-22T09:00:00Z", "shop": "Abay", "customer": "Анвар", "debt": {"amount": 1},
+               "gift": 100_000, "cashback_used": 0, "payments": [{"name": "Uzcard", "amount": 4_000_000}, {"name": "Cash", "amount": 0}],
+               "items": [{"kind": "sale", "product_id": "p", "qty": 1, "total": 5_000_000},
+                         {"kind": "return", "product_id": "p", "qty": 1, "total": 1_000_000}]}
+    m = sd.Mapping(items_by_barcode={"111": "IT-W"}, item_codes=frozenset({"IT-W"}), warehouses={"abay": "G.A._01"},
+                   sap_warehouses=frozenset({"G.A._01"}), card_code="C-WALK", salespeople={})
+    docs = [gate.sap_draft(d, receipt) for d in sd.receipt_drafts(receipt, {"p": {"id": "p", "barcode": "111", "name": "Watch"}}, m)]
+    check("an exchange = a draft invoice (13) and a draft credit memo (14), each with its own number",
+          [(b["DocObjectCode"], b["NumAtCard"]) for b in docs], [("13", "MG-7"), ("14", "MG-7-R")])
+    check("a line: item, pieces, what the customer paid, warehouse — nothing about VAT", docs[0]["DocumentLines"],
+          [{"ItemCode": "IT-W", "Quantity": 1.0, "PriceAfterVAT": 5_000_000.0, "WarehouseCode": "G.A._01"}])
+    check("no tax field in the header either", [k for b in docs for k in b if "vat" in k.lower() or "taxc" in k.lower()], [])
+    check("Remarks for accounting: how it was paid, credit, gift card; the buyer's name stays in MG", docs[0]["Comments"],
+          "MG чек №7 · Abay · тўлов: Uzcard 4 000 000 · қарзга · совға карта 100 000 · MG'да харидор номи бор")
+    check_true("...never longer than SAP takes", len(gate.remarks({**receipt, "payments": [{"name": "x" * 90, "amount": 1}] * 9}, "a")) <= 254)
+
+    rows = [{"ref": "MG-8", "state": "held", "blocks": {"item_unmapped": ["New <strap>"]}, "error": None},
+            {"ref": "MG-9", "state": "failed", "blocks": {}, "error": "Sum 5 000 000 UZS <b> not allowed"}]
+    lines = "\n".join(gate.problem_lines(rows))
+    check_true("the admin hears the receipt, the item's name and SAP's words (escaped)",
+               "MG-8 (New &lt;strap&gt;)" in lines and "MG-9" in lines and "&lt;b&gt; not allowed" in lines)
+    check_true("...and no sum", "5 000 000" not in lines)
+    off = gate.overview(None, {}, [], None, [])
+    check_true("never switched on: ⏸, one button that asks first", "Ўчиқ" in off and gate.buttons(None)["inline_keyboard"][0][0]["callback_data"] == "mgg:ask")
+    check("the question before ▶️ says: draft, by whom it becomes real, VAT, no products, not twice by hand",
+          [w for w in ("қоралама", "бухгалтер", "ҚҚС", "Товар", "қўлда") if w not in gate.ASK], [])
+    check("callback data fits Telegram", [b["callback_data"] for k in (gate.ask_buttons(), gate.buttons({"enabled": True}, 1), gate.buttons({"enabled": False}))
+                                          for r in k["inline_keyboard"] for b in r if len(b["callback_data"]) > 64], [])
+    check("a result that isn't a short list is refused", asyncio.run(gate.exchange({"results": "x"}))["ok"], False)
+    check("document numbers the office program may answer for", [bool(gate.REF.match(x)) for x in ("MG-1", "MG-12-R", "MG-1; x", "X-1", "MG-")],
+          [True, True, False, False, False])
+
+    web = FastAPI()
+    web.post("/webhooks/mg-gate")(api.mg_gate_webhook)
+    with TestClient(web) as http:
+        check("the office program's door is shut without the secret", (http.post("/webhooks/mg-gate", json={"take": True}).status_code,
+              http.post("/webhooks/mg-gate", json={"take": True}, headers={"x-mgmg-secret": "guess"}).status_code), (401, 401))
+
+    schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    check_true("schema: one row per SAP document (ref), a switch with no row = off",
+               re.search(r"mg_gate \(\n\s+ref\s+TEXT\s+PRIMARY KEY", schema) and "CREATE TABLE IF NOT EXISTS mg_gate_switch" in schema)
+    check_true("/db: closed (sales figures)", "mg_gate" not in db_viewer.TECHNICAL_TABLES)
+    src = (root / "integrations" / "mg_shop" / "gate.py").read_text(encoding="utf-8")
+    check_true("nothing is taken while MG sends to SAP itself — in the quick look too", src.count("await _stop_reason(mg)") == 3)
+    check_true("a login that signs out properly (MG wants a JSON body)", '"/api/logout", json={}' in (root / "integrations" / "mg_shop" / "client.py").read_text(encoding="utf-8"))
+    admin = (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
+    check_true("Admin Bot /mgsotuv and its buttons; the API loop runs the gate", '"/mgsotuv"' in admin and 'action == "mgg"' in admin
+               and "await gate.tick()" in (root / "integrations" / "api" / "app.py").read_text(encoding="utf-8"))
+
+    script = root / "scripts" / "mg-setup" / "mg-sales-gate.mjs"
+    js = script.read_text(encoding="utf-8")
+    check_true("office program: ASCII only", js.isascii())
+    check_true("...can send SAP nothing but Login, Logout and Drafts", "!(method === 'POST' && ['Login', 'Logout', 'Drafts'].includes(path))" in js
+               and sorted(set(re.findall(r"(?:sap|request)\('(?!GET)(\w+)', '(\w+)'", js))) == [("POST", "Drafts"), ("POST", "Login"), ("POST", "Logout")])
+    check_true("...looks in SAP for the receipt before every draft, and again after a lost answer", js.count("await find(ref)") == 3)
+    check("...nothing about products or VAT", [w for w in ("Items", "PriceAfterVAT", "VatGroup", "TaxCode") if w in js], [])
+    if shutil.which("node"):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = subprocess.run(["node", str(shutil.copy(script, tmp))], capture_output=True, text=True, timeout=20)
+        check_true("...outside the mgmg-sap folder it stops and says so", r.returncode == 1 and "STOPPED: no SAP address" in r.stderr)
 
 
 def test_mg_opening_1222() -> None:
@@ -18053,6 +18132,7 @@ def main() -> int:
         test_sap_accounts_1221,
         test_mg_stock_in_1222,
         test_mg_opening_1222,
+        test_mg_gate_1222,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

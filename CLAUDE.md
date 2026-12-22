@@ -58,14 +58,15 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   `/haftalik`: 🧪 trial (the owner's own report) / ▶️ plan roles (`ROLE_MAP`, never the Director) / ⏸. Don't add the
   monitoring back. **No pictures in the morning** (the Boss, 21.12): `MORNING_PICTURES=false` → briefs as text, no
   report table at 08:00 (/hisobotlar still draws it).
-- **MG → SAP B1 drafts** (2026-12-21, `integrations/mg_shop/`, spec 42): MG = our own shop system (repo emjiemai/mg,
-  «our own Billz»). Read-only client (login, then GET only); each receipt → the SAP Service Layer A/R invoice / credit
-  note it would make, stored in `mg_sap_drafts`; Admin Bot `/mgsap` counts. **Nothing is posted to SAP** — every SAP
-  sales document is a tax event (the owner: «be careful … tax problem»); the posting step is not built until the owner
-  and accounting answer spec 42's questions. Don't add a sender without that. **MG has its own SAP sender** (a friend's
-  commit 3419f8c, off by default): only ONE route may post; its review (no `DocCurrency` while SAP's local currency is
-  USD, serial-numbered items, Render can't reach SAP on the LAN, double stock from imports) is in spec 42. Gateway tool
-  `get_accounts` (OACT, no balances) checks the accounts MG is set up with. MG `bc8131f` (22.12): sender unchanged.
+- **MG → SAP B1 sales gate** (2026-12-22, `integrations/mg_shop/gate.py` + `scripts/mg-setup/mg-sales-gate.mjs`, spec 42): MG = our own shop
+  system (repo emjiemai/mg, «our own Billz»). The owner: «just build gate that enters sales to MG and it lands to SAP» → every new MG
+  receipt lands in SAP as a document **draft** (`Drafts`: A/R invoice, a return = credit memo); accounting presses Add — every real SAP
+  sales document is a tax event. **Never from us:** a real document, a payment, a product, anything about VAT («it is not our work, they
+  will do it in SAP manually»). Off until ▶️ on Admin Bot `/mgsotuv`; follows changes (the office program asks every 20 s, only a new
+  receipt acts); Render can't reach SAP, so the program runs on the office computer and types nothing twice (`NumAtCard` `MG-<№>`).
+  Tested only against a pretend SAP so far. `/mgsap` = the older counts-only preview. **MG has its own SAP sender** (a friend's commit
+  3419f8c, off by default, unchanged in `bc8131f`): only ONE route may post; its review is in spec 42. Gateway tool `get_accounts` (OACT,
+  no balances) checks the accounts MG is set up with.
 - **SAP → MG goods coming in** (2026-12-22, the owner, `mg_shop/stock_in.py` + `writer.py`, spec 42): SAP lines into the
   shops' warehouses (`stock_moves`; the shops get goods by **transfer** from 01 / 02, never by a supplier receipt) → a
   finished import in MG, API loop 5 min; Admin Bot `/mgkirim` ▶️ from now / ⏸ / 🔁, **off until ▶️**. Unknown items = inactive

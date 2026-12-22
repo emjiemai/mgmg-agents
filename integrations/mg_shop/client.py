@@ -72,7 +72,7 @@ class MgShopClient:
     async def __aexit__(self, *exc: Any) -> None:
         if self._http:
             try:
-                await self._http.post("/api/logout")  # ends this session only
+                await self._http.post("/api/logout", json={})  # ends this session only; without a JSON body MG refuses (415)
             except httpx.HTTPError:
                 pass
             await self._http.aclose()
@@ -87,6 +87,13 @@ class MgShopClient:
             return r.json()
         except ValueError as exc:
             raise MgShopError(f"MG {path}: not JSON") from exc
+
+    async def boot(self) -> dict[str, Any]:
+        """The signed-in user's rights, the shops, and ``sap``: whether MG's own SAP sending is on."""
+        data = await self._get("/api/boot")
+        if not isinstance(data, dict) or not isinstance(data.get("shops"), list):
+            raise MgShopError("MG boot: no shops")
+        return data
 
     async def catalog(self) -> list[dict[str, Any]]:
         data = await self._get("/api/catalog")

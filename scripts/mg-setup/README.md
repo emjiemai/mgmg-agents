@@ -1,6 +1,6 @@
 # MG: from test data to real data (2026-12-22, spec 42)
 
-Do it in this order. Nothing here adds anything to SAP.
+Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as drafts.
 
 1. **Render, service `mg`, Shell** - paste `clean-test-data.mjs` there as `/tmp/clean.mjs`:
    type `cat > /tmp/clean.mjs <<'EOF'`, paste the file, then a line with only `EOF`. Then `node /tmp/clean.mjs`: it lists what is
@@ -15,3 +15,10 @@ Do it in this order. Nothing here adds anything to SAP.
 5. **Test item out of SAP** - `TEST-MG-1` was created once on 22.12.2026 as a test. Nothing more is added to SAP (the owner: "it
    eats tax"). To take it out: on the computer that runs the SAP push, in the `mgmg-sap` folder,
    `node .\mg-test-item.mjs --remove --self-signed`; it asks for the code, a SAP Business One user and YES.
+6. **Sales MG -> SAP** (`mg-sales-gate.mjs`) - a sale in MG becomes a DRAFT in SAP; accounting opens it (Document Drafts), sets the VAT
+   and serial numbers and presses Add. No products, payments or VAT come from us.
+   * Render, `mgmg-api`: `MG_SAP_CARD_CODE` = SAP's code of the walk-in customer.
+   * Copy the file into the `mgmg-sap` folder on the office computer (beside `gateway` and `push`), then in that folder
+     `node .\mg-sales-gate.mjs --check --self-signed`: it signs in and looks, puts nothing in.
+   * Admin Bot `/mgsotuv`, turn it on. Only receipts made after that go.
+   * `node .\mg-sales-gate.mjs --self-signed` and leave the window open. After a restart start it again: the SAP password is never saved.

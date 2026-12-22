@@ -2233,8 +2233,8 @@ CREATE TABLE IF NOT EXISTS hub_links_used (
 );
 
 -- MG shop system → SAP B1 document drafts (2026-12-21, integrations/mg_shop/sap_drafts.py, spec 42). DRAFTS ONLY:
--- the newest build of each SAP document a receipt (or a shop's day) would make. Nothing here is ever sent to SAP; there
--- is deliberately no «sent» column. Closed on /db (built from sales figures).
+-- the newest build of each SAP document a receipt (or a shop's day) would make. Nothing in this table is sent to SAP: it
+-- is /mgsap's preview; what goes to SAP is mg_gate below. Closed on /db (built from sales figures).
 CREATE TABLE IF NOT EXISTS mg_sap_drafts (
     key         TEXT PRIMARY KEY,                    -- r:<mg receipt id>:<kind> or d:<day>:<shop>:<kind>
     kind        TEXT NOT NULL CHECK (kind IN ('invoice', 'credit_note')),
@@ -2275,4 +2275,39 @@ CREATE TABLE IF NOT EXISTS mg_stock_switch (
     stop_names  TEXT[]       NOT NULL DEFAULT '{}',
     set_by      TEXT         NOT NULL,
     set_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+
+-- MG sales → SAP, as document drafts (2026-12-22, integrations/mg_shop/gate.py, spec 42). One row per SAP document a
+-- receipt makes; ref = the document's customer reference in SAP, so it is never made twice. held = something is missing
+-- (blocks); waiting → sending (given to the office program) → landed (doc_entry = SAP's number) / failed (SAP's words).
+-- Closed on /db (built from sales figures). mg_gate_switch: no row = never switched on.
+CREATE TABLE IF NOT EXISTS mg_gate (
+    ref            TEXT         PRIMARY KEY,              -- MG-<receipt №>, -R for what came back
+    receipt_id     TEXT         NOT NULL,                 -- MG's own id
+    kind           TEXT         NOT NULL CHECK (kind IN ('invoice', 'credit_note')),
+    day            DATE         NOT NULL,
+    shop           TEXT         NOT NULL,
+    body           JSONB        NOT NULL,                 -- what SAP's «Drafts» gets
+    state          TEXT         NOT NULL CHECK (state IN ('held', 'waiting', 'sending', 'landed', 'failed')),
+    blocks         JSONB        NOT NULL DEFAULT '{}'::jsonb,
+    tries          INTEGER      NOT NULL DEFAULT 0,
+    doc_entry      BIGINT,
+    found_as       TEXT,                                  -- draft (made now) / Drafts, Invoices, CreditNotes (was there)
+    error          TEXT,
+    told           BOOLEAN      NOT NULL DEFAULT FALSE,   -- the admin has heard about this problem
+    created_at     TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mg_gate_open ON mg_gate (state) WHERE state <> 'landed';
+CREATE INDEX IF NOT EXISTS mg_gate_receipt ON mg_gate (receipt_id);
+CREATE TABLE IF NOT EXISTS mg_gate_switch (
+    id           BOOLEAN      PRIMARY KEY DEFAULT TRUE CHECK (id),
+    enabled      BOOLEAN      NOT NULL,
+    started_at   TIMESTAMPTZ  NOT NULL DEFAULT now(),     -- receipts made before this are not taken
+    seen_at      TIMESTAMPTZ,                             -- the office program's last question
+    silent_told  BOOLEAN      NOT NULL DEFAULT FALSE,
+    stop         TEXT,                                    -- why nothing is taken now, as last told to the admin
+    stop_names   TEXT[]       NOT NULL DEFAULT '{}',
+    set_by       TEXT         NOT NULL,
+    set_at       TIMESTAMPTZ  NOT NULL DEFAULT now()
 );

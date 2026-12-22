@@ -225,8 +225,6 @@ envVarGroups:
         sync: false
       - key: MG_SAP_CARD_CODE
         sync: false
-      - key: MG_SAP_PRICES_INCLUDE_VAT
-        sync: false
       # 1C (Бухгалтерия для Узбекистана on Clobus), OData, read-only
       # (integrations/onec/): the database's .../odata/standard.odata/ address
       # and the OData service user's login and password.

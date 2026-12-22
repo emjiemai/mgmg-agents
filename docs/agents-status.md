@@ -136,6 +136,7 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
+- 2026-12-22 (4): MG → SAP sales gate (spec 42) — MG receipts land in SAP as document drafts through the office program mg-sales-gate.mjs; Admin Bot /mgsotuv, off until ▶️ (needs MG_SAP_CARD_CODE). No VAT, products or payments from us. Not yet run against the real SAP.
 - 2026-12-22 (3): MG opening stock (SAP quantities + BILLZ prices, /mgkirim 📥), clean-up script for MG's test data, one-item MG → SAP test script (scripts/mg-setup/).
 - 2026-12-22 (2): SAP → MG goods coming in (spec 42) — receipts / transfers into the shops' warehouses become MG imports; Admin Bot /mgkirim, off until ▶️ (needs MG_SHOP_* + MG_SAP_WAREHOUSES and MG's opening stock). MG bc8131f reviewed.
 - 2026-12-22: fix — kind `accounts` allowed by sap_gateway_snapshots' CHECK (first push got 500); selfcheck guards every pushed kind.

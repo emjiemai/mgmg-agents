@@ -70,13 +70,6 @@ class MgStockWriter(MgShopClient):
             raise MgShopError(f"MG {path}: not JSON") from exc
         return data if isinstance(data, dict) else {}
 
-    async def boot(self) -> dict[str, Any]:
-        """The signed-in user's rights, the shops, and ``sap``: whether MG's own SAP sending is on."""
-        data = await self._get("/api/boot")
-        if not isinstance(data, dict) or not isinstance(data.get("shops"), list):
-            raise MgShopError("MG boot: no shops")
-        return data
-
     async def shop_catalog(self, shop_id: str) -> list[dict[str, Any]]:
         """Every product, archived ones too, with this shop's price and quantity."""
         data = await self._get("/api/catalog", {"shop": shop_id})

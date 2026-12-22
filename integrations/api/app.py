@@ -185,6 +185,12 @@ async def _report_close_loop() -> None:
             await stock_in.tick()
         except Exception as exc:  # noqa: BLE001 — the next round goes on from where it stopped
             log.error("SAP → MG goods failed: {}", type(exc).__name__)
+        try:  # MG receipts → SAP document drafts, waiting for the office program (mg_shop/gate.py, 2026-12-22) — when it's on
+            from integrations.mg_shop import gate
+
+            await gate.tick()
+        except Exception as exc:  # noqa: BLE001 — the next round goes on from where it stopped
+            log.error("MG → SAP sales failed: {}", type(exc).__name__)
         try:  # 15:00: the B2B lead tracker's follow-up (lead_tracker.py, 2026-10-28) — when it's on
             from integrations.org_bot import lead_tracker
 
@@ -471,6 +477,25 @@ async def sap_data_webhook(dataset: str, secret: str, request: Request, backgrou
         if plan_facts.reaches_back(rows if isinstance(rows, list) else [rows], today_local()):
             background.add_task(plan_facts.collect, True)
     return result
+
+
+@app.post("/webhooks/mg-gate")
+async def mg_gate_webhook(request: Request) -> JSONResponse:
+    """The office program of the MG → SAP sales gate (``scripts/mg-setup/mg-sales-gate.mjs``, 2026-12-22): tells what it
+    did with the last documents, makes us look for new MG receipts, gets the next ones (none while the gate is off). The SAP push secret, in a header."""
+    if not _secret_ok(request.headers.get("x-mgmg-secret", ""), settings.sap_push_webhook_secret.get_secret_value(),
+                      "SAP_PUSH_WEBHOOK_SECRET"):
+        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+    try:
+        payload = await request.json()
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "body is not JSON"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "error": "body must be an object"}, status_code=400)
+    from integrations.mg_shop import gate
+
+    result = await gate.exchange(payload)
+    return JSONResponse(result, status_code=200 if result["ok"] else 422)
 
 
 @app.post("/webhooks/garmin-lead/{secret}")

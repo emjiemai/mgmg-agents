@@ -93,7 +93,7 @@ def is_polite(text: str) -> bool:
 
 
 _MONEY = __import__("re").compile(
-    r"\$\s?\d(?:[\d\s.,–-]*\d)?|\d(?:[\d\s.,]*\d)?\s?(?:млрд|млн|минг|сўм|сум|so'm|\$|usd|доллар)(?![а-яa-z])", __import__("re").I)
+    r"(?:\$|\buzs|\busd)\s?\d(?:[\d\s.,–-]*\d)?|\d(?:[\d\s.,]*\d)?\s?(?:млрд|млн|минг|сўм|сум|so'm|\$|usd|uzs|доллар)(?![а-яa-z])", __import__("re").I)
 
 
 def mask_money(text: str) -> str:
