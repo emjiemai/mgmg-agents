@@ -78,6 +78,29 @@ drafts. Before it is switched on:
 4. **Double stock:** goods reach the shop by SAP transfers; an MG import without a supplier becomes a SAP goods receipt.
 5. Journal entries, supplier payments and new SAP customers — accounting's books, their agreement first; test company.
 
+## SAP accounts for MG's payment types and tills (checked 22.12 from `get_accounts`)
+
+Accounting (Murod aka) named these for MG. All exist in SAP, **UZS only**, postable, not frozen:
+
+| MG payment type / till | SAP account | Name in SAP | Used by customer payments, last 45 days |
+| --- | --- | --- | --- |
+| Mastercard | 57204 | MasterCard (Garmin) | 1 |
+| Payme | 57206 | Payme (Garmin) | 30 |
+| Paynet | 57208 | Paynet (Garmin) | 0 |
+| UnionPay | 57209 | UnionPay (Garmin) | 0 |
+| Uzcard | 57221 | Uzcard (Garmin) | 27 |
+| Visa | 57223 | Visa (Garmin) | 22 |
+| Click | 57225 | Click (Garmin) | 21 |
+| Uzum pay | 57227 | Uzumpay (Garmin) | 0 |
+| Abay till (cash) | 50210 | Гармин Абай ЧЕК касса | 31 |
+
+Not on the list but in SAP and in use: **57202 Humo (Garmin)** (if the shop takes Humo), **50220 Гармин Минор ЧЕК
+касса** (the Minor till), 50211 / 50221 the two shops' operational reserve tills, 57210 Умаров Мурод (инкасса) (cash
+collection), 51210 Гармин ҳисоб рақами (the bank account, most transfers). 57201/03/05/07/11 are frozen.
+
+Because every one of these is a UZS account and SAP's local currency is USD, a payment MG posts must say
+`DocCurrency: "UZS"` — MG's sender sets no currency today (review above, point 1).
+
 ## What posting would need (not built)
 
 * SAP B1 **Service Layer** (on the SAP server in the office network, usually `https://<server>:50000/b1s/v1`) and a
