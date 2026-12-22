@@ -17714,10 +17714,11 @@ def test_mg_opening_1222() -> None:
                "WHERE signed_at IS NULL" in clean and not re.search(r"DROP TRIGGER|writable_schema", clean))
     item = (root / "scripts" / "mg-setup" / "mg-test-item.mjs").read_text(encoding="utf-8")
     writes = set(re.findall(r"sap\('(?:POST|PATCH|PUT|DELETE)', [`']([A-Za-z]+)", item))
-    check("SAP test: item cards only — no document, price or stock", (writes, bool(re.search(r"Invoices|InventoryGen|ItemPrices|JournalEntries|StockTransfer", item))),
-          ({"Login", "Logout", "Items"}, False))
+    check("SAP: the script only takes the test card out, it adds nothing («dont add any product there! it eats tax», 22.12)",
+          (writes, re.findall(r"sap\('(POST|PATCH|PUT)', [`']Items", item), bool(re.search(r"Invoices|InventoryGen|ItemPrices|JournalEntries|StockTransfer|Frozen: ", item))),
+          ({"Login", "Logout", "Items"}, [], False))
     check_true("SAP test: cookies are kept by name (22.12: an answer with only ROUTEID threw the SAP session away)", "cookies.set(" in item and "cookie = res" not in item)
-    check_true("SAP test: TEST… codes only, inactive, after YES", "/^TEST[A-Z0-9-]{0,16}$/" in item and "Frozen: 'tYES'" in item and item.count("!== 'YES'") == 2)
+    check_true("SAP: TEST… codes only, after YES", "/^TEST[A-Z0-9-]{0,16}$/" in item and item.count("!== 'YES'") == 1)
 
 
 def test_focus_plan_1221() -> None:

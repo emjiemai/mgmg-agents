@@ -1,6 +1,6 @@
 # MG: from test data to real data (2026-12-22, spec 42)
 
-Do it in this order. Nothing here writes to SAP except step 5, and that is one inactive item card.
+Do it in this order. Nothing here adds anything to SAP.
 
 1. **Render, service `mg`, Shell** - paste `clean-test-data.mjs` there as `/tmp/clean.mjs`:
    type `cat > /tmp/clean.mjs <<'EOF'`, paste the file, then a line with only `EOF`. Then `node /tmp/clean.mjs`: it lists what is
@@ -12,6 +12,6 @@ Do it in this order. Nothing here writes to SAP except step 5, and that is one i
    `MG_SAP_WAREHOUSES` = `Abay=G.A._01;Minor=05` (the shops' names exactly as in MG).
 4. **Admin Bot `/mgkirim`** - when it shows a green tick, press the opening-stock button: SAP's quantities, BILLZ's prices, then
    the automatic goods-in is on. Before the shops sell in MG they count everything (Products, Stocktaking).
-5. **Test of MG -> SAP** - in MG add a product with SKU `TEST-MG-1`. On the computer that runs the SAP push, put
-   `mg-test-item.mjs` into the `mgmg-sap` folder and run `.\node\node.exe .\mg-test-item.mjs` there (or `node` when it is
-   installed). It shows the item card and creates it only after YES. `--remove` takes it out again.
+5. **Test item out of SAP** - `TEST-MG-1` was created once on 22.12.2026 as a test. Nothing more is added to SAP (the owner: "it
+   eats tax"). To take it out: on the computer that runs the SAP push, in the `mgmg-sap` folder,
+   `node .\mg-test-item.mjs --remove --self-signed`; it asks for the code, a SAP Business One user and YES.

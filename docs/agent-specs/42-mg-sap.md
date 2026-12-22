@@ -78,6 +78,9 @@ The owner, 22.12: «delete fake data from MG's database and then fill it with re
   or document, so nothing in the books. `--remove` deletes it. No other code can be written, and nothing runs by itself.
   22.12: the Service Layer answers at the push's own server, port 50000 (own certificate → `--self-signed`); a Windows / Remote
   Desktop login is refused («Fail to NONE-SSO login from SLD»), a SAP Business One user is accepted.
+  Done 22.12, 18:4x: `TEST-MG-1` («test») created in company MGM, inactive, seen in SAP by the owner. Then the owner: «dont add any
+  product there! it eats tax» — **no products, cards or documents go into SAP.** The creating part was deleted from the script; only
+  `--remove` is left, to take that card out.
 * First real delivery SAP → MG: 22.12, goods receipt №184 into 05 — pushed 18:17, in MG 18:19.
 
 ## MG → SAP: status

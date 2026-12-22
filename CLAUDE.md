@@ -73,7 +73,8 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   SAP sending is on (it would go back to SAP). `client.py` stays read-only; only `writer.py` writes to MG (4 calls).
   **Opening stock** (22.12, `mg_shop/opening.py`, 📥 on `/mgkirim`): SAP's quantities (the owner's choice; SAP ≠ BILLZ on many items →
   shops count before selling) + BILLZ's prices, empty shops only. `scripts/mg-setup/`: clean MG's test data (MG's Render Shell), one
-  inactive TEST item card MG → SAP by hand (the owner: «they let us to test it») — an item card only, never a document.
+  inactive TEST item card went MG → SAP by hand (22.12, done). **Never add a product to SAP again** (the owner, the same evening: «dont
+  add any product there! it eats tax») — `mg-test-item.mjs` only removes that card now.
 - **Database review** (2026-10-17, `agents/db-review/`, `docs/agent-specs/24-db-review.md`, Admin Bot `/baza`): the bot's own
   tables only, safe UPDATE fixes, counts to IT. **Report calendar**: the Director's `/hisobotlar` (PNG).
 - IT's technical report (`agents/tech-report/`, last in the 08:00 job, Admin Bot `/texnik`): connections,
