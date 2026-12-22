@@ -30,12 +30,12 @@ rl.on('line', (l) => (waiting.length ? waiting.shift()(l) : lines.push(l)));
 const write = rl._writeToOutput?.bind(rl); if (write) rl._writeToOutput = (s) => { if (!hide) write(s); };
 const ask = async (q, secret = false) => { process.stdout.write(q); hide = secret; const a = await new Promise((r) => (lines.length ? r(lines.shift()) : waiting.push(r))); hide = false; if (secret) process.stdout.write('\n'); return a.trim(); };
 
-let cookie = '';
+const cookies = new Map(); // kept by name: later answers may set only one of them (ROUTEID) and the session must survive that
 const sap = (method, path, body) => new Promise((done, fail) => {
   const data = body ? Buffer.from(JSON.stringify(body)) : null;
-  const r = https.request(`${SAP}/b1s/v1/${path}`, { method, timeout: 30000, rejectUnauthorized: !has('self-signed'), headers: { cookie, ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
+  const r = https.request(`${SAP}/b1s/v1/${path}`, { method, timeout: 30000, rejectUnauthorized: !has('self-signed'), headers: { ...(cookies.size ? { cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join('; ') } : {}), ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
     const parts = []; res.on('data', (d) => parts.push(d)); res.on('end', () => {
-      if (res.headers['set-cookie']) cookie = res.headers['set-cookie'].map((c) => c.split(';')[0]).join('; ');
+      for (const c of res.headers['set-cookie'] ?? []) { const pair = c.split(';')[0], at = pair.indexOf('='); if (at > 0) cookies.set(pair.slice(0, at).trim(), pair.slice(at + 1).trim()); }
       const text = Buffer.concat(parts).toString('utf8'); let json = null; try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
       done({ status: res.statusCode, json, error: json?.error?.message?.value ?? json?.error?.message ?? text.slice(0, 200) });
     });

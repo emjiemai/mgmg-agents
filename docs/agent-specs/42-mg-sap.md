@@ -76,7 +76,9 @@ The owner, 22.12: «delete fake data from MG's database and then fill it with re
   can't: its sender never makes items and can't reach SAP. Run by a person on an office computer: takes the one MG product
   whose SKU starts with `TEST` and creates its **item card** through SAP's Service Layer after YES — inactive, no price, quantity
   or document, so nothing in the books. `--remove` deletes it. No other code can be written, and nothing runs by itself.
-  Not known yet: the Service Layer's address and a SAP user who may add items.
+  22.12: the Service Layer answers at the push's own server, port 50000 (own certificate → `--self-signed`); a Windows / Remote
+  Desktop login is refused («Fail to NONE-SSO login from SLD»), a SAP Business One user is accepted.
+* First real delivery SAP → MG: 22.12, goods receipt №184 into 05 — pushed 18:17, in MG 18:19.
 
 ## MG → SAP: status
 
