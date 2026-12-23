@@ -17957,7 +17957,8 @@ def test_mg_gate_returns_1222() -> None:
                and "Банк ўтказмаси" not in gate.overview(sw, {"void": 1}, [], None, []))
     look = (root / "scripts" / "mg-setup" / "mg-sap-look.mjs").read_text(encoding="utf-8")
     check_true("the look at SAP's payments (23.12) can only read", look.isascii() and "method === 'GET' || (method === 'POST' && ['Login', 'Logout'].includes(path))" in look
-               and re.findall(r"request\('(\w+)', '?(\w+)", look) == [("GET", "path"), ("POST", "Login"), ("POST", "Logout")])
+               and set(re.findall(r"request\('(\w+)', '?(\w+)", look)) == {("GET", "path"), ("POST", "Login"), ("POST", "Logout")})
+    check_true("...--free lists only goods without a serial or batch number", all(w in look for w in ("ManageSerialNumbers eq 'tNO' and ManageBatchNumbers eq 'tNO'", "Frozen eq 'tNO'", "NOT COMPLETE")))
     if not shutil.which("node"):
         return
     probe = r"""

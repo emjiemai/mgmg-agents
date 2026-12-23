@@ -1,5 +1,6 @@
 // Looks at how the shop's invoices are made in SAP, before anything real is ever sent (2026-12-23, spec 42). READS ONLY.
 //   node mg-sap-look.mjs --self-signed
+//   node mg-sap-look.mjs --free --item 010-13278-00 --self-signed    what in the Abay shop needs no serial or batch number (--shop 05: Minor)
 // Put it into the mgmg-sap folder (beside "gateway"). It asks for a SAP Business One user; the password is not shown and not saved.
 // It prints field names, yes / no and counts: no sums and no customers, so the output can be copied into the chat. Takes about a minute.
 import https from 'node:https';
@@ -42,6 +43,29 @@ const inside = await request('POST', 'Login', { CompanyDB: COMPANY, UserName: us
 if (inside.status !== 200) stop(`SAP did not accept the login: ${inside.error} (it wants a SAP Business One user; not tried again)`);
 console.log('SAP login accepted.\n\n===== COPY FROM HERE =====');
 console.log('SAP version', inside.json?.Version ?? '?');
+
+// --free: goods in the shop that SAP lets through without a number. Only these can become a real invoice without a person.
+if (has('free')) {
+  const shop = opt('shop') || 'G.A._01', found = []; let seen = 0, bad = '';
+  if (opt('item')) {
+    const r = await get(`Items('${encodeURIComponent(opt('item').replace(/'/g, "''"))}')?$select=ItemCode,ManageSerialNumbers,ManageBatchNumbers`), x = r.json;
+    console.log(`${opt('item')}: ${!x ? `could not be read (${r.error})` : x.ManageSerialNumbers === 'tYES' ? 'needs a SERIAL number' : x.ManageBatchNumbers === 'tYES' ? 'needs a BATCH number' : 'needs no number'}`);
+  }
+  const wanted = encodeURIComponent("SalesItem eq 'tYES' and InventoryItem eq 'tYES' and Frozen eq 'tNO' and ManageSerialNumbers eq 'tNO' and ManageBatchNumbers eq 'tNO' and QuantityOnStock gt 0");
+  for (;;) {
+    const r = await get(`Items?$orderby=ItemCode&$top=20&$skip=${seen}&$filter=${wanted}`);
+    if (!r.json?.value) { bad = r.error || `HTTP ${r.status}`; break; }
+    if (!r.json.value.length || seen > 3000) break;
+    seen += r.json.value.length;
+    for (const x of r.json.value) { const w = x.ItemWarehouseInfoCollection?.find((y) => y.WarehouseCode === shop); if (w && Number(w.InStock) - Number(w.Committed || 0) >= 1) found.push([Math.floor(w.InStock), x.ItemCode, x.ItemName]); }
+  }
+  found.sort((a, b) => b[0] - a[0]);
+  console.log(`\nIn stock at ${shop}, no serial and no batch number: ${found.length} items (of ${seen} such items in the company)${bad ? `. NOT COMPLETE: ${bad}` : ''}`);
+  for (const [n, code, name] of found.slice(0, 40)) console.log(`  ${String(n).padStart(4)} pcs  ${code}  ${name}`);
+  if (found.length > 40) console.log(`  ... and ${found.length - 40} more`);
+  console.log('===== TO HERE =====\n\nNothing was changed in SAP.');
+  await request('POST', 'Logout').catch(() => {}); process.exit(0);
+}
 
 // 1. The shop's last invoices: could a program have made them without a person?
 const DOCS = 60, SHOPS = ['G.A._01', '05'], docs = [];

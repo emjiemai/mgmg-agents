@@ -68,7 +68,7 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   draft and puts in what the customer kept; added or another month: a draft credit memo; touched by a person: left alone, admin told.
   A changed `mg-sales-gate.mjs` must be copied to the office computer by hand (it sends `program: 3`; raise it with the protocol).
   **23.12:** a draft in (22.12 20:44) and out after a return (23.12 10:21) proved on the real SAP; small items are **batch** items in SAP (MG has no batches). Bank transfer receipts (`sap_by_hand`) are never sent. 
-  **Real invoices + payments (23.12, `finish.py`, accounting agreed; 💵 switched on by the owner 23.12 12:01, 🧾 still off; a real sale is never removed, only returned — Murod):** 💵 the payment goes
+  **Real invoices + payments (23.12, `finish.py`, accounting agreed; switched on by the owner 23.12: 💵 12:01, 🧾 12:38; a real sale is never removed, only returned — Murod):** 💵 the payment goes
   in once the invoice is real (accounts in `finish.ACCOUNTS` / `CASH`, must equal MG's; Humo 57202 filled in, MG has none); 🧾 a sale free of serial and batch items becomes real by itself
   (13 of 60; the rest stay drafts). One at a time, first one waits for ✅, trial payment draft, read back, `wrong` = both off. Never switch them on yourself.
   `/mgsap` = the older counts-only preview. **MG has its own SAP sender** (a friend's commit

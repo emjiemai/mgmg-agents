@@ -30,3 +30,5 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
    * Goods that come back: the program deletes a draft only if it made it itself and nobody has changed it; a real document never.
 7. **A look at SAP's payments** (`mg-sap-look.mjs`, reads only) - `node .\mg-sap-look.mjs --self-signed` in the `mgmg-sap` folder; copy what it
    prints between the two lines. It shows field names, yes / no and percentages, no sums and no customers.
+   * `node .\mg-sap-look.mjs --free --self-signed`: the goods in stock at Abay (`--shop 05`: Minor) that need no serial or batch number, so a sale of
+     them can become a real invoice by itself. `--item 010-13278-00` says what one item needs.

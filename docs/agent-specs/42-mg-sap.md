@@ -137,7 +137,9 @@ The office runs program 3 since then. **Not proved yet:** the first real payment
 
 * **MG `751cb04` (23.12)** gives each payment its SAP account; «Cancel the sale» makes a full return receipt, so it goes the way above.
 * **Paid by bank transfer** (`sap_by_hand`): not sent at all, accounting enters it; the same for what comes back from it.
-* `scripts/mg-setup/mg-sap-look.mjs` (reads only, no sums) is where the counts above come from.
+* `scripts/mg-setup/mg-sap-look.mjs` (reads only, no sums) is where the counts above come from; `--free` lists the goods at Abay that need no number.
+* **First tries (23.12):** 💵 on 12:01, 🧾 on 12:38 (the owner). MG-4 (a USB cable, two kinds of cash) landed as draft 549 and went out again after its
+  return in 4 seconds; MG-6, the same cable with both switches on, stayed draft 550: left to a person, as an item that needs a number is.
 
 Open: when a draft is added, the Billz → SAP check (spec 17) sees an invoice with no Billz cheque; the gateway doesn't send `NumAtCard`, so
 it can't tell MG's invoices apart yet. A record of which drafts accounting added isn't kept.
