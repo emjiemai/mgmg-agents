@@ -136,7 +136,7 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
-- 2026-12-23 (3): MG → SAP gate — real invoices and payments built (`finish.py`), both switches off; waits for `--try-payment` on the real SAP and accounting's yes.
+- 2026-12-23 (3): MG → SAP gate — real invoices and payments built (`finish.py`), both switches off; `--try-payment` RIGHT twice on the real SAP, program 3 runs in the office; waits for accounting's yes.
 - 2026-12-23 (2): MG → SAP gate — draft and return proved on the real SAP; batch items found, mg-sap-look.mjs counts them.
 - 2026-12-23: MG → SAP gate — bank transfer receipts are left to accounting; mg-sap-look.mjs (read-only) before real invoices + payments, which are chosen but not built (spec 42).
 - 2026-12-22 (5): MG → SAP gate, goods that come back (spec 42): a sale still a draft in SAP is replaced by what the customer kept, an added one gets a draft credit memo, one touched by a person is left alone and told. Needs the new mg-sales-gate.mjs on the office computer. Not yet run against the real SAP.

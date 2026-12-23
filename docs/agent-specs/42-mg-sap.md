@@ -127,9 +127,11 @@ may be in SAP, so the admin is told to have accounting look at that invoice.
 error / expired session; refusals; sums taken as dollars; a payment kept on another account; a return in the very middle; two windows typing
 one sale at once) and random shop days with two windows, more than 2 000 sales. They found the two faults above (a second draft, a half payment
 nobody heard of); after the repairs, about 1 300 sales: no draft, invoice or payment twice, none on a wrong account or of another sum. A sale whose price per piece doesn't divide
-evenly (3 for 1000 = 999.99) is left to a person. **Not proved yet on the real SAP:** a payment draft (`--try-payment`), then the first real one.
+evenly (3 for 1000 = 999.99) is left to a person. **On the real SAP,
+23.12, about 11:20:** `--try-payment` said RIGHT for the transfer (57221) and the cash (50210), both drafts deleted: a new payment's sums are given in so'm.
+The office runs program 3 since then. **Not proved yet:** the first real payment and the first real invoice.
 
-**How to start.** (1) New `mg-sales-gate.mjs` on the office computer; (2) `--try-payment` says RIGHT twice; (3) accounting agrees, best in writing;
+**How to start.** (1) New `mg-sales-gate.mjs` on the office computer, done; (2) `--try-payment` says RIGHT twice, done; (3) accounting agrees, best in writing;
 (4) 💵 first: accounting adds one invoice, looks at the payment, ✅; (5) 🧾 the same way.
 
 * **MG `751cb04` (23.12)** gives each payment its SAP account; «Cancel the sale» makes a full return receipt, so it goes the way above.
