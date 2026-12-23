@@ -152,6 +152,8 @@ class Settings(BaseSettings):
     mg_shop_url: str = ""                        # https://… of the MG service
     mg_shop_login: str = ""
     mg_shop_password: SecretStr = SecretStr("")
+    # Who gets a message at once for every MG receipt (2026-12-23, mg_shop/sale_news.py): roles, comma separated; empty = nobody
+    mg_sale_news_roles: str = "garmin_manager"
     mg_sap_warehouses: str = ""                  # MG shop name → its SAP warehouses, the main one first: "Abay=G.A._01,G.A._02,10,06;Minor=05"
     mg_sap_card_code: str = ""                   # SAP customer code for walk-in buyers
     mg_sap_mode: str = "receipt"                 # "receipt" (one document per receipt, as entered today) or "daily"

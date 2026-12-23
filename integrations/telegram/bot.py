@@ -325,7 +325,7 @@ class TelegramBot:
                 raise TelegramError(f"Telegram {method} failed: {body.get('description', response.text[:300])}")
         from integrations.org_bot import budget
 
-        await budget.count(self._bot_token, method, chat_id)
+        await budget.count(self._bot_token, method, chat_id, self.agent)
         return (body.get("result") or {}).get("message_id")
 
     async def download_file(self, file_id: str, max_bytes: int = 10_000_000) -> bytes:
@@ -468,7 +468,7 @@ class TelegramBot:
                 raise TelegramError(f"Telegram {method} failed: {description}")
         from integrations.org_bot import budget
 
-        await budget.count(self._bot_token, method, payload.get("chat_id"))
+        await budget.count(self._bot_token, method, payload.get("chat_id"), self.agent)
         return body.get("result")
 
     async def _note_blocked(self, chat_id: Any) -> None:

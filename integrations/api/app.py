@@ -191,6 +191,9 @@ async def _report_close_loop() -> None:
             await gate.tick()
         except Exception as exc:  # noqa: BLE001 — the next round goes on from where it stopped
             log.error("MG → SAP sales failed: {}", type(exc).__name__)
+        from integrations.mg_shop import sale_news
+
+        await sale_news.look()  # a message for each MG sale, when the office computer is off (2026-12-23); never raises
         try:  # 15:00: the B2B lead tracker's follow-up (lead_tracker.py, 2026-10-28) — when it's on
             from integrations.org_bot import lead_tracker
 
@@ -480,7 +483,7 @@ async def sap_data_webhook(dataset: str, secret: str, request: Request, backgrou
 
 
 @app.post("/webhooks/mg-gate")
-async def mg_gate_webhook(request: Request) -> JSONResponse:
+async def mg_gate_webhook(request: Request, background: BackgroundTasks) -> JSONResponse:
     """The office program of the MG → SAP sales gate (``scripts/mg-setup/mg-sales-gate.mjs``, 2026-12-22): tells what it
     did with the last documents, makes us look for new MG receipts, gets the next ones (none while the gate is off). The SAP push secret, in a header."""
     if not _secret_ok(request.headers.get("x-mgmg-secret", ""), settings.sap_push_webhook_secret.get_secret_value(),
@@ -492,8 +495,10 @@ async def mg_gate_webhook(request: Request) -> JSONResponse:
         return JSONResponse({"ok": False, "error": "body is not JSON"}, status_code=400)
     if not isinstance(payload, dict):
         return JSONResponse({"ok": False, "error": "body must be an object"}, status_code=400)
-    from integrations.mg_shop import gate
+    from integrations.mg_shop import gate, sale_news
 
+    if payload.get("take"):  # every 20 s: a new receipt → the Garmin manager (2026-12-23); after the answer, which never waits for it
+        background.add_task(sale_news.look)
     result = await gate.exchange(payload)
     return JSONResponse(result, status_code=200 if result["ok"] else 422)
 

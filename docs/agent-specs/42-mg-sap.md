@@ -201,6 +201,20 @@ draft. Program 5 takes empty or 0, never 1 / 2 / reserved. Its trial also compar
 **How to start.** (1) New `mg-sales-gate.mjs` on the office computer, `--try-numbers` says READY; (2) accounting agrees to two things: always the oldest batch; a scanned number that
 matches SAP's makes the invoice real; (3) 📦, one cable, accounting looks, ✅; (4) 🔢 the same way.
 
+## A message for every sale (23.12, `integrations/mg_shop/sale_news.py`)
+
+The owner: «when sale happens OPS Manager needs to send notification … to Garmin Manager, Murod aka». Each new MG receipt → one message from OPS Manager
+Bot to the people of `MG_SALE_NEWS_ROLES` (default `garmin_manager`; empty = off): shop, receipt number, time, goods with pieces and sums, total, discount,
+how it was paid, credit / gift card / cashback, seller. A return, an exchange and a cancelled sale say what they are and from which receipt.
+
+* **When:** about 20 seconds after Pay (each question of the office program starts a look, in the background, its answer never waits); within 5 minutes
+  when that computer is off (API loop). Today's and yesterday's receipts, only ones made after the first deploy.
+* **Its own thing:** works while the gate is ⏸, also for bank transfer receipts; never touches `mg_gate` or SAP. It says that MG sold, not that SAP has it.
+* **Once:** `mg_sale_news` has a row per receipt, taken before sending; a refused send is tried 5 times, 3 minutes apart, then left (counted in the log).
+* **Who sees what:** sums only in the message itself; table and logs hold counts. The buyer's name and phone stay in MG. Not counted in the day's message
+  budget (`budget.NOT_COUNTED`), or a good day would hold the manager's task reminders until morning.
+* Sales made in BILLZ are not in it.
+
 ## SAP → MG: goods coming in (2026-12-22)
 
 The owner: «sapdagi prixod boʻladigan tovarlar SAPga kiritilganidan keyin avtomatik ravishda Billzda paydo boʻlishi

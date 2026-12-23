@@ -74,6 +74,8 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   **Batch + serial numbers (23.12, the owner: «we need to automate it too»; 📦 / 🔢 switched on by the owner 16:51):** office program 5 takes the shop's oldest batch / the serial number the seller
   scanned into MG's note, only if SAP has exactly it in that shop; else a draft, never a guess; proved by what left the stock. `--try-numbers` READY for both on the
   real SAP, 23.12 (their status is empty there; a number sent twice is kept twice); the first real sale of each waits for the owner's ✅. Any change here: run the whole story again against a pretend SAP, every sale made real is a tax event.
+  **A message for every MG sale (23.12, `mg_shop/sale_news.py`):** OPS Manager → the Garmin manager only (`MG_SALE_NEWS_ROLES`), ~20 s after Pay, once per receipt; apart from the gate (works while ⏸),
+  no buyer's name, not in the message budget (`budget.NOT_COUNTED`).
   `/mgsap` = the older counts-only preview. **MG has its own SAP sender** (a friend's commit
   3419f8c, off by default, unchanged in `bc8131f`): only ONE route may post; its review is in spec 42. Gateway tool `get_accounts` (OACT,
   no balances) checks the accounts MG is set up with.

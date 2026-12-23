@@ -2281,6 +2281,18 @@ CREATE TABLE IF NOT EXISTS mg_stock_switch (
 ALTER TABLE mg_stock_switch ADD COLUMN IF NOT EXISTS warehouses TEXT[];
 UPDATE mg_stock_switch SET warehouses = '{05,G.A._01}' WHERE warehouses IS NULL;
 
+-- «A sale happened» messages to the Garmin manager (2026-12-23, integrations/mg_shop/sale_news.py, spec 42): one row per MG receipt,
+-- so each is told once. No sums, goods or names. «start» = when this was first deployed; older receipts are not told.
+CREATE TABLE IF NOT EXISTS mg_sale_news (
+    receipt_id  TEXT         PRIMARY KEY,                -- MG's own id
+    number      INTEGER,
+    tries       INTEGER      NOT NULL DEFAULT 0,
+    tried_at    TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    told_at     TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+INSERT INTO mg_sale_news (receipt_id, told_at) VALUES ('start', now()) ON CONFLICT DO NOTHING;
+
 -- MG sales → SAP, as document drafts (2026-12-22, integrations/mg_shop/gate.py, spec 42). One row per SAP document a
 -- receipt makes; ref = the document's customer reference in SAP, so it is never made twice. held = something is missing
 -- (blocks); waiting → sending (given to the office program) → landed (doc_entry = SAP's number) / failed (SAP's words).

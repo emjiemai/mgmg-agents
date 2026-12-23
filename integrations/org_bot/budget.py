@@ -26,6 +26,7 @@ log = setup_logging("message-budget")
 
 SEND_METHODS = frozenset({"sendMessage", "sendPhoto", "sendDocument", "sendVideo", "sendVoice", "sendAudio",
                           "copyMessage", "forwardMessage"})
+NOT_COUNTED = frozenset({"mg-sale-news"})  # one per sale (2026-12-23): a good day in the shop must not hold the manager's own reminders back
 HELD_CHARS = 400  # a held message is a short reminder; longer is cut with «…»
 
 
@@ -46,10 +47,10 @@ def defer_agents() -> set[str]:
     return {a.strip() for a in settings.message_budget_defer_agents.split(",") if a.strip()}
 
 
-async def count(bot_token: str | None, method: str, chat_id: Any) -> None:
+async def count(bot_token: str | None, method: str, chat_id: Any, agent: str = "") -> None:
     """One more message to this person today (never raises: a counter must not stop a send)."""
     chat = _private(chat_id)
-    if chat is None or method not in SEND_METHODS or not bot_token or bot_token != _ops_token():
+    if chat is None or agent in NOT_COUNTED or method not in SEND_METHODS or not bot_token or bot_token != _ops_token():
         return
     try:
         await execute(

@@ -17669,6 +17669,83 @@ def test_mg_stock_in_1222() -> None:
     check_true("API loop and Admin Bot /mgkirim", "stock_in.tick()" in app and '"/mgkirim"' in admin and 'action == "mgi"' in admin)
 
 
+def test_mg_sale_news_1223() -> None:
+    """23.12.2026: every MG sale → the Garmin manager at once (mg_shop/sale_news.py). Run the same day against MG's own server
+    on this machine: sale, credit, bank transfer, return, exchange, cancelled sale, Telegram refusing, MG down."""
+    print("MG sale → the Garmin manager (23.12.2026)")
+    import asyncio
+    import inspect
+    from datetime import timezone
+    from unittest import mock
+
+    from integrations.api import app as api
+    from integrations.api import db_viewer
+    from integrations.common.config import settings
+    from integrations.mg_shop import sale_news as sn
+    from integrations.org_bot import budget
+
+    root = Path(__file__).resolve().parents[1]
+    sale = {"id": "o1", "number": 12, "at": "2026-12-01T09:05:00Z", "shop": "Abay", "customer": "Харидор", "customer_phone": "+998901112233", "cashier": "Ali",
+            "payments": [{"name": "Uzcard", "amount": 5_000_000}, {"name": "Cash 999", "amount": 200_000}], "debt": {"amount": 100_000}, "gift": 0, "cashback_used": 0,
+            "items": [{"kind": "sale", "name": "Fenix <8>", "qty": 2, "total": 5_300_000, "discount": 50_000, "seller": "Shahzod"}]}
+    t = sn.text(sale)
+    check("a sale: shop, receipt, Tashkent time, goods, sum, discount, how it was paid, credit, seller — all in Uzbek", t,
+          "🛍 <b>Янги сотув</b>\nАбай · чек №12 · 01.12 14:05\n\n• Fenix &lt;8&gt; — 2 дона, 5 300 000 сўм\n\n<b>Жами: 5 300 000 сўм</b>\n"
+          "Чегирма: 50 000 сўм\nТўлов: Uzcard — 5 000 000 сўм · Нақд 999 — 200 000 сўм\nҚарзга: 100 000 сўм\nСотувчи: Шаҳзод")
+    check_true("the buyer's name and phone stay in MG", "Харидор" not in t and "99890" not in t)
+    back = {**sale, "number": 13, "debt": None, "payments": [{"name": "Cash", "amount": -5_300_000}], "items": [{**sale["items"][0], "kind": "return"}]}
+    t = sn.text(back, sale)
+    check_true("a return is not called a sale: from which receipt, money back", "Товар қайтарилди</b> (№12 чекдан)" in t and "Мижозга қайтарилди: Нақд — 5 300 000 сўм" in t and "Янги сотув" not in t)
+    check_true("a cancelled sale; an exchange", "бекор қилинди" in sn.text({**back, "undoes": 12}, sale) and "алмаштирилди" in sn.text({**back, "items": back["items"] + sale["items"]}, sale))
+    check_true("a long receipt is cut, Telegram takes it", len(sn.text({**sale, "items": sale["items"] * 300})) < 4000)
+
+    now = datetime.now(timezone.utc)
+    lst = [{"id": i, "at": (now + timedelta(minutes=m)).isoformat()} for i, m in (("c", 2), ("b", 1), ("old", -60))]  # MG: newest first
+    done: dict[str, dict] = {}
+
+    class Mg:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *exc): return None
+        async def receipt_list(self, a, b): return lst
+        async def receipt(self, rid): return {**sale, "id": rid, "number": ord(rid[0])}
+
+    async def one(sql, args=None):
+        if "'start'" in sql:
+            return {"created_at": now}
+        fresh = args[0] not in done
+        done.setdefault(args[0], {"told": False})
+        return {"receipt_id": args[0]} if fresh else None
+
+    async def rows(sql, args=None): return [{"receipt_id": k} for k, v in done.items() if v["told"]]
+    async def run(sql, args=None): done[args[0]]["told"] = True
+    logged, sent, works = [], [], [True]
+    async def act(**k): logged.append(k)
+    async def to(): return [{"telegram_user_id": 501}]
+    async def send(message, people, run_id):
+        sent.append(message.split("№")[1].split(" ")[0]) if works[0] else None
+        return works[0]
+
+    with mock.patch.multiple("integrations.common.db", fetch_one=one, fetch_all=rows, execute=run, log_action=act), \
+            mock.patch.multiple(sn, people=to, _send=send, configured=lambda: True), mock.patch.object(settings, "bots_frozen", False):
+        counts = [asyncio.run(sn.tell_new(Mg)) for _ in range(2)]
+        lst.insert(0, {"id": "d", "at": (now + timedelta(minutes=3)).isoformat()})
+        works[0] = False
+        counts.append(asyncio.run(sn.tell_new(Mg)))
+    check("two new receipts → two messages, oldest first, once; an older one is not told; a refusal is counted", (sent, counts),
+          ([str(ord("b")), str(ord("c"))], [{"told": 2, "failed": 0}, {"told": 0, "failed": 0}, {"told": 0, "failed": 1}]))
+    check("the log: counts only", [x["payload"] for x in logged], [{"told": 2, "failed": 0}, {"told": 0, "failed": 1}])
+    check("only the Garmin manager", type(settings).model_fields["mg_sale_news_roles"].default, "garmin_manager")
+    check_true("not counted towards the day's messages, never held back", sn.AGENT in budget.NOT_COUNTED and sn.AGENT not in budget.defer_agents())
+    door = inspect.getsource(api.mg_gate_webhook)
+    check_true("asked with the office program, after its answer; and in the 5-minute loop", "background.add_task(sale_news.look)" in door and "await sale_news.look" not in door
+               and "await sale_news.look()" in (root / "integrations" / "api" / "app.py").read_text(encoding="utf-8"))
+    src = (root / "integrations" / "mg_shop" / "sale_news.py").read_text(encoding="utf-8")
+    check_true("reads MG only; the SAP gate's tables are not its business", "writer" not in src and not re.search(r"(UPDATE|INTO|FROM) mg_gate", src))
+    schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    table = schema.split("CREATE TABLE IF NOT EXISTS mg_sale_news (")[1].split(");")[0]
+    check_true("the table: no sums, goods or people; closed on /db", not re.search(r"sum|total|amount|name|shop", table) and "mg_sale_news" not in db_viewer.TECHNICAL_TABLES)
+
+
 def test_mg_gate_1222() -> None:
     """22.12.2026: MG sales land in SAP as document DRAFTS (mg_shop/gate.py + scripts/mg-setup/mg-sales-gate.mjs). Off until
     ▶️; never a real document, a product or a VAT field; no sums to IT. Run end to end the same day on this machine: MG
@@ -18641,6 +18718,7 @@ def main() -> int:
         test_sap_accounts_1221,
         test_mg_stock_in_1222,
         test_mg_opening_1222,
+        test_mg_sale_news_1223,
         test_mg_gate_1222,
         test_mg_gate_returns_1222,
         test_mg_finish_1223,
