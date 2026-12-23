@@ -6,13 +6,16 @@
 // Other options: --sap https://SERVER:50000  --company SCHEMA  --api https://HOST
 //
 //   --try-payment = shows how SAP keeps a payment in so'm: two payment DRAFTS are made, read and deleted at once, then stop
+//   --try-numbers = run it once, before batch and serial number items: makes two saved searches in SAP (they only read), shows whether this
+//                   user may use them, and tries the numbers on a few DRAFTS that it deletes again, then stop
 //
 // What it puts into SAP: a DRAFT of an A/R invoice or of an A/R credit memo. A draft moves no stock and no accounting; a person in
 // accounting opens it in SAP, checks it and presses Add. It never adds a customer or a product. Nothing about VAT is set.
 // Two more things, each only while its own switch is on (Admin Bot: /mgsotuv), only for the one sale our server names, one at a time:
-//   - a sale without serial or batch number items: its draft becomes the real invoice;
+//   - its draft becomes the real invoice. Batch and serial number items only while their own switches are on: the draft gets the oldest batch
+//     in that shop's warehouse, or the serial number the seller scanned into MG's note, if SAP has exactly that one there. It never guesses;
 //   - the customer's payment is entered for an invoice that is real already. The first of each kind in a run is tried as a payment draft.
-// Everything real is read back from SAP; the first thing that is not as expected switches both off.
+// Everything real is read back from SAP; the first thing that is not as expected switches them all off.
 // Before each draft SAP is searched for the same receipt number, so one receipt never becomes two documents.
 // Goods that come back in MG: while that sale is still a draft in SAP, exactly as this program made it, the draft is deleted and a new one
 // is made with what the customer kept. A draft a person has changed, and any real document, is never touched.
@@ -45,13 +48,16 @@ const write = rl._writeToOutput?.bind(rl); if (write) rl._writeToOutput = (s) =>
 const ask = async (q, secret = false) => { process.stdout.write(q); hide = secret; const a = await new Promise((r) => (lines.length ? r(lines.shift()) : waiting.push(r))); hide = false; if (secret) process.stdout.write('\n'); return a.trim(); };
 
 // ---- SAP. The only things ever sent with POST: Login, Logout, drafts; a real invoice or payment only while "may" says so, which is for
-// the one sale in hand. The only things ever deleted: one draft, one payment draft.
+// the one sale in hand; the two saved searches only by --try-numbers. The only things ever deleted: one draft, one payment draft. The only
+// thing ever changed: the batch and serial numbers of the one draft in hand.
 const cookies = new Map();
 let may = {};
-const allowed = (method, path) => method === 'GET' || (method === 'POST' && ['Login', 'Logout', 'Drafts', 'PaymentDrafts'].includes(path)) || (method === 'DELETE' && /^(Payment)?Drafts\(\d+\)$/.test(path))
-  || (method === 'POST' && ((may.real === true && path === 'DraftsService_SaveDraftToDocument') || (may.pay === true && path === 'IncomingPayments')));
+const onlyNumbers = (b) => Object.keys(b ?? {}).join() === 'DocumentLines' && b.DocumentLines.length > 0 && b.DocumentLines.every((l) => Number.isInteger(l.LineNum) && Object.keys(l).length === 2 && (Array.isArray(l.BatchNumbers) || Array.isArray(l.SerialNumbers)));
+const allowed = (method, path, body) => method === 'GET' || (method === 'POST' && ['Login', 'Logout', 'Drafts', 'PaymentDrafts'].includes(path)) || (method === 'DELETE' && /^(Payment)?Drafts\(\d+\)$/.test(path))
+  || (method === 'POST' && ((may.real === true && path === 'DraftsService_SaveDraftToDocument') || (may.pay === true && path === 'IncomingPayments') || (may.search === true && path === 'SQLQueries')))
+  || (method === 'PATCH' && Number.isInteger(may.numbers) && path === `Drafts(${may.numbers})` && onlyNumbers(body));
 const request = (method, path, body, version) => new Promise((done, fail) => {
-  if (!allowed(method, path)) return fail(new Error(`not allowed: ${method} ${path}`));
+  if (!allowed(method, path, body)) return fail(new Error(`not allowed: ${method} ${path}`));
   const data = body ? Buffer.from(JSON.stringify(body)) : null;
   const r = https.request(`${SAP}/b1s/v1/${path}`, { method, timeout: 60000, rejectUnauthorized: !has('self-signed'), headers: { ...(cookies.size ? { cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join('; ') } : {}), ...(version ? { 'if-match': version } : {}), ...(data ? { 'content-type': 'application/json', 'content-length': data.length } : {}) } }, (res) => {
     const parts = []; res.on('data', (d) => parts.push(d)); res.on('error', fail); res.on('end', () => {
@@ -185,32 +191,156 @@ const trial = async (body, side, usd, near) => { // the same payment as a paymen
   return bad;
 };
 const OWN = ['U_typeDel', 'U_typeSel', 'U_typepay']; // the company's own fields: filled on every invoice of the shops
-const turn = async ({ ref, lines, card, total }, drafts, till) => { // our draft -> the real invoice. null = done; otherwise it stays a draft for a person
-  const d = await show('Drafts', drafts[0]), left = (error) => ({ person: true, ...(error ? { error } : {}) });
-  if (drafts.length > 1 || d.DocumentStatus !== 'bost_Open' || d.NumAtCard !== ref || !KINDS.invoice.includes(String(d.DocObjectCode)) || d.CardCode !== card || goods(d.DocumentLines) !== goods(lines)) return left(); // a person is at work on it
-  if (d.DocCurrency !== 'UZS' || cents(d.DocTotalFc) !== cents(total)) return left('the total of the draft is not what the customer paid');
-  const empty = OWN.filter((f) => d[f] == null || d[f] === ''); if (empty.length) return left(`empty in the draft: ${empty.join(', ')}`);
+
+// ---- Batch and serial numbers. What a warehouse has of an item is asked with two saved searches in SAP. They only read; --try-numbers makes
+// them, once, and nothing else here does.
+const SEARCH = {
+  batch: ['MGMG_BATCHES_1', 'MG: batches of an item in a warehouse', 'SELECT T0."DistNumber", T0."SysNumber", T0."InDate", T0."Status", T1."Quantity", T1."CommitQty" FROM "OBTN" T0 INNER JOIN "OBTQ" T1 ON T1."ItemCode" = T0."ItemCode" AND T1."SysNumber" = T0."SysNumber" WHERE T1."ItemCode" = :item AND T1."WhsCode" = :whs AND T1."Quantity" > 0 ORDER BY T0."InDate", T0."SysNumber"'],
+  serial: ['MGMG_SERIALS_1', 'MG: serial numbers of an item in a warehouse', 'SELECT T0."DistNumber", T0."MnfSerial", T0."SysNumber", T0."InDate", T0."Status", T1."Quantity", T1."CommitQty" FROM "OSRN" T0 INNER JOIN "OSRQ" T1 ON T1."ItemCode" = T0."ItemCode" AND T1."SysNumber" = T0."SysNumber" WHERE T1."ItemCode" = :item AND T1."WhsCode" = :whs AND T1."Quantity" > 0 ORDER BY T0."InDate", T0."SysNumber"'],
+};
+const bare = (t) => String(t ?? '').replace(/[\s"[\]]/g, '').toUpperCase(), quoted = (t) => encodeURIComponent(`'${String(t).replace(/'/g, "''")}'`), thou = (n) => Math.round(n * 1000) / 1000;
+const inStock = async (kind, item, whs) => { // every batch / serial number of the item in that warehouse, the oldest first. free = may be sold
+  const rows = [], seen = new Set();
+  for (;;) {
+    const r = await sap('GET', `SQLQueries('${SEARCH[kind][0]}')/List?item=${quoted(item)}&whs=${quoted(whs)}${rows.length ? `&$skip=${rows.length}` : ''}`), page = r.json?.value;
+    if (r.status !== 200 || !Array.isArray(page)) throw new Error(`SAP could not show the ${kind} numbers in stock: ${r.error || r.status}`);
+    for (const x of page) {
+      if (seen.has(x.SysNumber)) throw new Error(`the ${kind} numbers changed while they were read`);
+      seen.add(x.SysNumber);
+      rows.push({ item, whs, number: String(x.DistNumber ?? ''), other: String(x.MnfSerial ?? ''), sys: x.SysNumber, since: String(x.InDate ?? ''), status: String(x.Status), has: Number(x.Quantity), free: String(x.Status) === '0' ? thou(Number(x.Quantity) - Number(x.CommitQty ?? 0)) : 0 });
+    }
+    if (!page.length || !(r.json['odata.nextLink'] ?? r.json['@odata.nextLink'])) return rows.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : a.sys - b.sys));
+  }
+};
+let able = false, looked = 0;
+const searchable = async () => { // may this user look the numbers up? While not, looked at again at most every 10 minutes
+  if (able || Date.now() - looked < 600000) return able;
+  looked = Date.now();
+  try {
+    for (const [kind, [code, , text]] of Object.entries(SEARCH)) {
+      const r = await sap('GET', `SQLQueries('${code}')`); if (r.status !== 200 || bare(r.json?.SqlText) !== bare(text)) return false;
+      await inStock(kind, '-', '-');
+    }
+    able = true;
+  } catch { /* not now */ }
+  return able;
+};
+// Which numbers in stock did the seller scan? parts = MG's note as capital letters and digits. A scanner puts nothing between two scans, so a
+// number may stand inside a longer text; one of digits only has to stand alone, it could be a piece of a phone number. rest = what else there
+// looks like a serial number, or a few digits too many right beside one (3BL0123456 is not 3BL012345; a whole barcode beside it is all right).
+const flat = (t) => String(t ?? '').toUpperCase().replace(/[^0-9A-Z]/g, ''), serialLike = (t) => t.length >= 7 && /[A-Z]/.test(t) && t.replace(/\D/g, '').length >= 4;
+const scan = (parts, rows, codes) => {
+  let text = [...parts], twice = false; const hits = new Set(), names = new Map(), wipe = (n, by) => { text = text.map((p) => (/[A-Z]/.test(n) ? p.replaceAll(n, by) : p === n ? '' : p)); };
+  for (const r of rows) for (const n of new Set([flat(r.number), flat(r.other)])) if (n.length >= 6) names.set(n, [...(names.get(n) ?? []), r]);
+  for (const [n, of] of [...names].sort((a, b) => b[0].length - a[0].length)) {
+    if (!text.some((p) => (/[A-Z]/.test(n) ? p.includes(n) : p === n))) continue;
+    if (of.length > 1) twice = true;
+    hits.add(of[0]); wipe(n, '*');
+  }
+  for (const c of codes.map(flat)) if (c.length >= 6) wipe(c, ' ');
+  const beside = text.flatMap((p, i) => (/\*\d{1,7}(?!\d)|(?<!\d)\d{1,7}\*/.test(p) ? [parts[i]] : []));
+  return { hits: [...hits], twice, rest: [...new Set([...beside, ...text.flatMap((p) => p.split(/[ *]/)).filter(serialLike)])] };
+};
+const oldest = (rows, qty) => { // batches for that many pieces, the oldest first. null = there are not enough
+  const out = []; for (const r of rows) { const n = Math.min(r.free, qty); if (n > 0) { out.push({ number: r.number, sys: r.sys, had: r.has, qty: n }); qty = thou(qty - n); } }
+  return qty > 0 ? null : out;
+};
+const choose = async ({ scanned = [], places = [], lines }, wanted) => { // wanted: the draft's lines that need numbers. -> { picked, move, chosen } or { why, unknown }
+  const where = (l) => [l.whs, ...places.filter((w) => w !== l.whs)], picked = [], move = {}, serial = wanted.filter((l) => l.kind === 'serial');
+  if (serial.length) {
+    let got = { hits: [], rest: [] }, why = 'no_number'; const rows = [], n = (l) => got.hits.filter((r) => r.item === l.item).length;
+    for (let i = 0; scanned.length && why && i <= places.length; i++) { // the line's own warehouse first, then the shop's others
+      for (const l of serial) if (where(l)[i]) rows.push(...(await inStock('serial', l.item, where(l)[i])).filter((r) => r.free >= 1));
+      got = scan(scanned, rows, lines.map((l) => l.ItemCode));
+      why = got.twice || serial.some((l) => n(l) > l.qty) ? 'count' : serial.some((l) => n(l) < l.qty) ? (got.rest.length ? 'unknown_number' : 'no_number') : got.rest.length ? 'count' : '';
+    }
+    if (why) return { why, unknown: got.rest };
+    for (const l of serial) {
+      const mine = got.hits.filter((r) => r.item === l.item), whs = [...new Set(mine.map((r) => r.whs))]; if (whs.length !== 1) return { why: 'places', unknown: [] };
+      picked.push({ ...l, whs: whs[0], from: l.whs, numbers: mine.map((r) => ({ number: r.number, sys: r.sys, had: r.has, qty: 1 })) });
+    }
+  }
+  for (const l of wanted.filter((x) => x.kind === 'batch')) {
+    let numbers = null, whs; for (whs of where(l)) if ((numbers = oldest(await inStock('batch', l.item, whs), l.qty))) break;
+    if (!numbers) return { why: 'no_batch', unknown: [] };
+    picked.push({ ...l, whs, from: l.whs, numbers });
+  }
+  for (const l of picked) if (l.whs !== l.from) move[l.item] = l.whs;
+  return { picked, move, chosen: picked.map((l) => `${l.item}: ${l.numbers.map((x) => x.number + (l.kind === 'batch' ? ` x${x.qty}` : '')).join(', ')}`.slice(0, 200)) };
+};
+const FIELD = { batch: 'BatchNumbers', serial: 'SerialNumbers' };
+const asSap = (l) => ({ LineNum: l.line, [FIELD[l.kind]]: l.numbers.map((x) => (l.kind === 'batch' ? { BatchNumber: x.number, Quantity: x.qty } : { InternalSerialNumber: x.number, SystemSerialNumber: x.sys, Quantity: 1 })) });
+const shown = (doc, l) => (doc.DocumentLines.find((x) => x.LineNum === l.line)?.[FIELD[l.kind]] ?? []).map((x) => (l.kind === 'batch' ? x.BatchNumber && `${x.BatchNumber}|${thou(Number(x.Quantity))}` : x.InternalSerialNumber)).filter(Boolean).sort().join('; '); // SAP does not always show them
+const own = (l) => l.numbers.map((x) => (l.kind === 'batch' ? `${x.number}|${x.qty}` : x.number)).sort().join('; ');
+const give = async (job, n, kinds, unfit, till) => { // the draft gets its numbers. -> { picked }, or { no: why it stays a draft }
+  const needs = [...new Set(kinds.values())].sort(), no = (more) => ({ no: { needs, ...more } }), person = (error) => no({ person: true, ...(error ? { error } : {}) });
+  if (!(await searchable())) return no({ why: 'no_search' });
+  const { json: d, version } = await read('Drafts', n), bad = unfit(d); if (bad) return { no: bad };
+  for (const code of kinds.keys()) {
+    const i = await sap('GET', `Items('${encodeURIComponent(code.replace(/'/g, "''"))}')?$select=ItemCode,SRIAndBatchManageMethod`);
+    if (i.status !== 200) throw new Error(`SAP could not show an item: ${i.error || i.status}`);
+    if (i.json.SRIAndBatchManageMethod !== 'bomm_OnEveryTransaction') return person('its numbers are not kept in stock');
+  }
+  const wanted = d.DocumentLines.filter((l) => kinds.has(l.ItemCode)).map((l) => ({ line: l.LineNum, item: l.ItemCode, whs: l.WarehouseCode, qty: thou(Number(l.Quantity)), kind: kinds.get(l.ItemCode) }));
+  if (d.DocumentLines.length !== job.lines.length || d.DocumentLines.some((l) => l.InventoryQuantity != null && thou(Number(l.InventoryQuantity)) !== thou(Number(l.Quantity))) || wanted.some((l) => !Number.isInteger(l.line) || (l.kind === 'serial' && !Number.isInteger(l.qty)))) return person('its quantities are not in pieces');
+  const { why, unknown, picked, move, chosen } = await choose(job, wanted);
+  if (why) return no({ why, unknown: unknown.slice(0, 20).map((x) => x.slice(0, 60)) });
+  if (Object.keys(move).length) return no({ ready: true, chosen, move }); // our server makes the draft again, with that warehouse
+  if (needs.some((k) => !(job.numbers ?? []).includes(k))) return no({ ready: true, chosen }); // it was only to look
+  if (picked.some((l) => shown(d, l) !== own(l))) {
+    if (picked.some((l) => shown(d, l))) return person('the draft has other numbers already');
+    late(till);
+    may.numbers = n; let r; try { r = await sap('PATCH', `Drafts(${n})`, { DocumentLines: picked.map(asSap) }, version); } finally { delete may.numbers; }
+    if (r.status === 412) return person(); // somebody has just saved it
+    if (r.status >= 500) throw new Error(`SAP: ${r.error || r.status}`);
+    if (r.status >= 300) return person(`SAP did not take the numbers: ${r.error}`.slice(0, 300));
+    const now = await show('Drafts', n); if (unfit(now)) return no({ state: 'wrong', error: `putting the numbers on draft ${n} changed the draft itself: please delete it in SAP and enter this sale by hand` });
+    if (picked.some((l) => shown(now, l) && shown(now, l) !== own(l))) return person('SAP keeps other numbers in the draft than the chosen ones');
+  }
+  return { picked, chosen };
+};
+const astray = async (picked, inv) => { // did exactly the chosen numbers go out? What the invoice shows, if it shows any, and what is in stock now. '' = yes
+  for (const l of picked) {
+    if (shown(inv, l) && shown(inv, l) !== own(l)) return `the invoice has other ${l.kind} numbers than the chosen ones (${l.item})`;
+    const now = new Map((await inStock(l.kind, l.item, l.whs)).map((r) => [r.sys, r.has]));
+    for (const x of l.numbers) if ((now.get(x.sys) ?? 0) > x.had - x.qty + 0.0005) return `${l.kind} number ${x.number} (${l.item}) is still in stock after the invoice`;
+  }
+  return '';
+};
+
+const turn = async (job, drafts, till) => { // our draft -> the real invoice. { done } or why it stays a draft for a person
+  const { ref, lines, card, total } = job, left = (error) => ({ person: true, ...(error ? { error } : {}) });
+  const unfit = (d) => { // null = it is ours, as it was made
+    if (drafts.length > 1 || d.DocumentStatus !== 'bost_Open' || d.NumAtCard !== ref || !KINDS.invoice.includes(String(d.DocObjectCode)) || d.CardCode !== card || goods(d.DocumentLines) !== goods(lines)) return left(); // a person is at work on it
+    if (d.DocCurrency !== 'UZS' || cents(d.DocTotalFc) !== cents(total)) return left('the total of the draft is not what the customer paid');
+    const empty = OWN.filter((f) => d[f] == null || d[f] === ''); return empty.length ? left(`empty in the draft: ${empty.join(', ')}`) : null;
+  };
+  const no = unfit(await show('Drafts', drafts[0])); if (no) return no;
+  const kinds = new Map(); let given = {};
   for (const code of new Set(lines.map((l) => l.ItemCode))) {
     const i = await sap('GET', `Items('${encodeURIComponent(code.replace(/'/g, "''"))}')?$select=ItemCode,ManageSerialNumbers,ManageBatchNumbers`);
     if (i.status !== 200) throw new Error(`SAP could not show an item: ${i.error || i.status}`);
-    if (i.json.ManageSerialNumbers !== 'tNO' || i.json.ManageBatchNumbers !== 'tNO') return left(); // it needs a number, and MG has none
+    const { ManageSerialNumbers: s, ManageBatchNumbers: b } = i.json; if (s === 'tNO' && b === 'tNO') continue;
+    if ((s === 'tYES') === (b === 'tYES')) return left(); // SAP doesn't say which
+    kinds.set(code, s === 'tYES' ? 'serial' : 'batch');
   }
+  if (kinds.size) { given = await give(job, drafts[0], kinds, unfit, till); if (given.no) return given.no; }
   late(till);
   let r; try { r = await sap('POST', 'DraftsService_SaveDraftToDocument', { Document: { DocEntry: String(drafts[0]) } }); } catch (e) { r = { status: 0, error: e.message }; }
-  if ((await search('Invoices', ref)).length) return null; // what counts is what is in SAP now
+  if ((await search('Invoices', ref)).length) return { done: true, ...given }; // what counts is what is in SAP now
   if (!r.status || r.status >= 500) throw new Error(`SAP: ${r.error || r.status}`);
-  return r.status < 300 ? { state: 'wrong', error: 'SAP says the invoice is made, but there is none with this number' } : left(r.error.slice(0, 300) || String(r.status));
+  return { ...(kinds.size ? { needs: [...new Set(kinds.values())].sort(), ready: true, chosen: given.chosen } : {}), ...(r.status < 300 ? { state: 'wrong', error: 'SAP says the invoice is made, but there is none with this number' } : left(r.error.slice(0, 300) || String(r.status))) };
 };
 const complete = async (job, till = Date.now() + 300000) => {
   const { ref, lines, card, total, pays, real: makeReal, pay } = job, seen = {}, say2 = (state, more) => ({ ref, state, ...seen, ...more }), whole = (n) => Number.isInteger(n) && n > 0;
   if (!/^MG-\d{1,9}$/.test(ref) || !card || !lines?.length || !whole(total) || !pays?.length || pays.some((p) => !whole(p.amount) || p.side !== (/^50\d{3}$/.test(p.account) ? 'cash' : /^57\d{3}$/.test(p.account) ? 'transfer' : '-')) || pays.reduce((n, p) => n + p.amount, 0) !== total) return say2('failed', { error: 'the sale from our server is not complete' });
-  may = { real: makeReal === true, pay: pay === true };
+  may = { real: makeReal === true, pay: pay === true }; let picked;
   try {
     let found = await search('Invoices', ref);
     if (!found.length) {
       const drafts = await search('Drafts', ref);
       if (drafts.length && !may.real) return say2('waiting'); // accounting has not added it yet
-      if (drafts.length) { const no = await turn(job, drafts, till); if (no) return say2('waiting', no); seen.made = true; }
+      if (drafts.length) { const t = await turn(job, drafts, till); if (!t.done) return say2('waiting', t); seen.made = true; picked = t.picked; if (picked) seen.chosen = t.chosen; }
       found = await search('Invoices', ref);
       if (!found.length) return say2('by_hand', { why: 'missing' });
     }
@@ -219,6 +349,7 @@ const complete = async (job, till = Date.now() + 300000) => {
     const same = found.length === 1 && inv.Cancelled !== 'tYES' && (inv.CancelStatus ?? 'csNo') === 'csNo' && inv.CardCode === card && inv.DocCurrency === 'UZS' && goods(inv.DocumentLines, ['ItemCode']) === goods(lines, ['ItemCode']), off = cents(inv.DocTotalFc) - cents(total), right = same && off === 0;
     if (same && off && Math.abs(off) < 100) return say2('by_hand', { why: 'rounding' }); // 3 pieces for 1000: 999.99
     if (!right) return seen.made ? say2('wrong', { error: 'the invoice made from the draft is not the same sale' }) : say2('by_hand', { why: 'changed' });
+    if (picked) { const bad = await astray(picked, inv); if (bad) return say2('wrong', { error: bad.slice(0, 300) }); }
     if (!may.pay) return say2(seen.made ? 'real' : 'waiting');
     if (inv.PaidToDateFC == null || !(Number(inv.DocTotal) > 0)) throw new Error('SAP does not say what is paid');
     const marks = pays.map((_, i) => `${ref} P${i + 1}`), have = []; for (const m of marks) have.push(await marked('IncomingPayments', m));
@@ -244,14 +375,16 @@ const complete = async (job, till = Date.now() + 300000) => {
     return cents(after.PaidToDateFC) === cents(total) ? say2('paid') : say2('wrong', { error: 'after the payment SAP does not show the invoice as paid' });
   } catch (e) { if (seen.made) { say(`${ref}: ${e.message}`); return say2('waiting'); } throw e; } finally { may = {}; }
 };
-const outcome = (r) => [r.made ? `the real invoice ${r.invoice} is made.` : '', { paid: r.by_person ? 'accounting has entered the payment already' : `paid, payment ${r.payments?.join(', ')}`, real: '', waiting: r.error ? `stays a draft for accounting: ${r.error}` : r.person ? 'stays a draft for accounting' : '', by_hand: `the payment is left to accounting (${r.why})`, failed: `not done: ${r.error}`, wrong: `STOPPED, both switches are off now: ${r.error}` }[r.state]].filter(Boolean).join(' ');
+const WHY = { no_number: 'no serial number in the note, or not one for each piece', count: 'the scanned numbers do not fit the goods', unknown_number: 'the scanned number is not in this shop in SAP', places: 'the numbers are in two warehouses', no_batch: 'not enough of it in the batches of this shop', no_search: 'numbers cannot be looked up, run it once with --try-numbers' };
+const numbers = (r) => (r.why ? `stays a draft: ${WHY[r.why]}${r.unknown?.length ? ` (${r.unknown.join(', ')})` : ''}` : r.move ? `the goods are in another warehouse of the shop (${Object.entries(r.move).map((x) => x.join(' in ')).join(', ')}): the draft is made again` : `SAP has its numbers: ${r.chosen?.join('; ')}`);
+const outcome = (r) => [r.made ? `the real invoice ${r.invoice} is made.${r.chosen ? ` Numbers: ${r.chosen.join('; ')}.` : ''}` : '', { paid: r.by_person ? 'accounting has entered the payment already' : `paid, payment ${r.payments?.join(', ')}`, real: '', waiting: r.error ? `stays a draft for accounting: ${r.error}` : r.person ? 'stays a draft for accounting' : r.needs ? numbers(r) : '', by_hand: `the payment is left to accounting (${r.why})`, failed: `not done: ${r.error}`, wrong: `STOPPED, the switches are off now: ${r.error}` }[r.state]].filter(Boolean).join(' ');
 
-const words = (r, out) => ({
+const words = (r, out) => ({ // out: why it had to come out of SAP, '' = it did not
   landed: r.found_as === 'draft' ? `draft ${r.doc_entry} is in SAP` : !out ? `was already in SAP (${r.found_as} ${r.doc_entry})`
-    : r.found_as === 'Drafts' || r.same ? `goods came back, SAP is right already (${r.found_as} ${r.doc_entry})` : `goods came back, accounting has already added it (${r.found_as} ${r.doc_entry}): a draft credit memo follows`,
-  gone: r.doc_entry ? `goods came back, draft ${r.doc_entry} is out of SAP` : 'goods came back before SAP had it',
-  missing: 'goods came back, but SAP has nothing with this number any more: nothing done, accounting should look',
-  by_hand: 'goods came back, but a person has changed it in SAP: nothing done, accounting should look',
+    : r.found_as === 'Drafts' || r.same ? `${out}, SAP is right already (${r.found_as} ${r.doc_entry})` : `${out}, accounting has already added it (${r.found_as} ${r.doc_entry}): a draft credit memo follows`,
+  gone: r.doc_entry ? `${out}, draft ${r.doc_entry} is out of SAP` : `${out}, SAP did not have it yet`,
+  missing: `${out}, but SAP has nothing with this number any more: nothing done, accounting should look`,
+  by_hand: `${out}, but a person has changed it in SAP: nothing done, accounting should look`,
   failed: `SAP refused: ${r.error}`,
 })[r.state];
 
@@ -263,7 +396,7 @@ const api = async (body) => {
   return j;
 };
 
-console.log(`\nMG sales -> SAP (program 3, 23.12.2026)\nSAP: ${SAP}, company ${COMPANY}\nOur server: ${API}`);
+console.log(`\nMG sales -> SAP (program 4, 23.12.2026)\nSAP: ${SAP}, company ${COMPANY}\nOur server: ${API}`);
 try { await request('GET', ''); } catch (e) {
   if (/self.signed|certificate|CERT/i.test(`${e.code} ${e.message}`)) stop('the SAP server uses its own certificate. If that address is your SAP server, run it again with --self-signed');
   stop(`the SAP Service Layer does not answer at ${SAP} (${e.code || e.message})`);
@@ -280,6 +413,7 @@ const end = async (code = 0) => { if (ending) return; ending = true; await reque
 if (has('check')) {
   for (const where of ['Drafts', 'Invoices', 'CreditNotes']) { const r = await sap('GET', `${where}?$select=DocEntry,NumAtCard&$filter=${encodeURIComponent("NumAtCard eq 'MG-0'")}`).catch((e) => ({ status: 0, error: e.message })); console.log(r.status === 200 ? `  ok    this user may read ${where}` : `  NO    ${where}: ${r.error}`); }
   for (const where of ['IncomingPayments', 'PaymentDrafts']) console.log(await marked(where, 'MG-0 P1').then(() => `  ok    this user may read ${where}`, (e) => `  NO    ${e.message}`));
+  console.log(await searchable() ? '  ok    this user may look batch and serial numbers up' : '  not yet: batch and serial numbers (run it once with --try-numbers)');
   console.log('\nCheck finished. Nothing was put into SAP.'); await end();
 }
 
@@ -297,18 +431,81 @@ if (has('try-payment')) {
   console.log('===== TO HERE ====='); await end();
 }
 
+if (has('try-numbers')) {
+  console.log('\nLooks whether SAP shows batch and serial numbers to this user. Makes two saved searches in SAP (once; they only read) and puts a few\ntrial DRAFTS in, which it deletes again. Nothing real is made. Takes about a minute.\n===== COPY FROM HERE =====');
+  const line = (m) => console.log(`  ${m}`), form = (t) => t.replace(/[0-9]/g, '9').replace(/[A-Z]/g, 'A').replace(/[a-z]/g, 'a').replace(/[^\x20-\x7e]/g, '?');
+  const tally = (list) => { const n = new Map(); for (const x of list) n.set(x, (n.get(x) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([x, k]) => `${x || '(empty)'} x${k}`).join(', ') || 'none'; };
+  const card = (code) => sap('GET', `Items('${encodeURIComponent(code.replace(/'/g, "''"))}')?$select=ItemCode,ManageSerialNumbers,ManageBatchNumbers,SRIAndBatchManageMethod`);
+  const found = { batch: [], serial: [] }, taken = new Set(), refs = Object.keys(found).map((k) => `MG-TRY ${k}`); let runs = true, customer = '';
+  try {
+    const me = await sap('GET', `Users?$select=UserCode,Superuser&$filter=${encodeURIComponent(`UserCode eq '${user.replace(/'/g, "''")}'`)}`);
+    line(`superuser: ${me.json?.value?.[0]?.Superuser ?? `SAP does not say (${me.error || me.status})`}`);
+    for (const [kind, [code, name, text]] of Object.entries(SEARCH)) {
+      let r = await sap('GET', `SQLQueries('${code}')`), how = 'was there already';
+      if (r.status === 404) { may = { search: true }; try { r = await sap('POST', 'SQLQueries', { SqlCode: code, SqlName: name, SqlText: text }); } finally { may = {}; } how = 'made now'; }
+      if (r.status !== 200 && r.status !== 201) { runs = false; line(`search ${code}: NO (${r.status}) ${r.error}`); continue; }
+      if (bare(r.json?.SqlText) !== bare(text)) { runs = false; line(`search ${code}: ${how}, but SAP keeps it another way: ${r.json?.SqlText}`); continue; }
+      line(`search ${code}: ${how}, ${await inStock(kind, '-', '-').then(() => 'this user may run it', (e) => { runs = false; return `this user may NOT run it: ${e.message}`; })}`);
+    }
+    if (!runs) line('What a SAP superuser has to allow this user (Administration > System Initialization > Authorizations > General Authorizations):\n    "Modify SQL Queries in Service Layer" = Full, and under "Service Layer SQL Query" every MGMG_ search = Full. A minute later run this again.');
+    if (runs && !first.places?.length) { runs = false; line('our server does not say which warehouses are the shops\' (MG_SAP_WAREHOUSES in Render)'); }
+    const seen = new Set(), cards = new Map();
+    for (let skip = 0; runs && skip < 300 && (found.batch.length < 6 || found.serial.length < 6); skip += 20) { // goods the shops have sold lately and still have
+      const r = await sap('GET', `Invoices?$orderby=${encodeURIComponent('DocEntry desc')}&$top=20&$skip=${skip}&$filter=${encodeURIComponent("DocCurrency eq 'UZS' and Cancelled eq 'tNO'")}`), docs = r.json?.value ?? [];
+      for (const d of docs) for (const l of d.DocumentLines ?? []) {
+        const key = `${l.ItemCode}|${l.WarehouseCode}`; if (!first.places?.includes(l.WarehouseCode) || seen.has(key)) continue;
+        seen.add(key); customer ||= d.CardCode;
+        if (!cards.has(l.ItemCode)) { const i = await card(l.ItemCode); if (i.status !== 200) throw new Error(`SAP could not show an item card: ${i.error || i.status}`); cards.set(l.ItemCode, i.json); }
+        const c = cards.get(l.ItemCode), kind = c.ManageSerialNumbers === 'tYES' ? 'serial' : c.ManageBatchNumbers === 'tYES' ? 'batch' : '';
+        if (!kind || found[kind].length >= 6) continue;
+        const rows = await inStock(kind, l.ItemCode, l.WarehouseCode); if (rows.length) found[kind].push({ item: l.ItemCode, whs: l.WarehouseCode, rows, kept: c.SRIAndBatchManageMethod });
+      }
+      if (docs.length < 20) break;
+    }
+    for (const kind of runs ? Object.keys(found) : []) {
+      const rows = found[kind].flatMap((f) => f.rows);
+      line(`${kind}: ${rows.length} numbers of ${found[kind].length} items. How they look: ${tally(rows.map((r) => form(r.number)))}${kind === 'serial' ? `. Manufacturer's number: ${tally(rows.map((r) => form(r.other)))}` : `. Items with more than one batch: ${found.batch.filter((f) => f.rows.length > 1).length}`}`);
+      line(`${kind}: status ${tally(rows.map((r) => r.status))}. Reserved: ${rows.filter((r) => r.free < r.has).length}. Without a date: ${rows.filter((r) => !r.since).length}. Kept: ${tally(found[kind].map((f) => f.kept))}`);
+      const f = found[kind].find((x) => x.rows.some((r) => r.free >= 1)); if (!f) { line(`${kind}: nothing in the shops to try with`); continue; }
+      const pick = f.rows.find((r) => r.free >= 1), one = { kind, item: f.item, line: 0, numbers: [{ number: pick.number, sys: pick.sys, qty: 1 }] }, day = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10);
+      for (const how of ['added to the draft', 'in the draft from the start']) {
+        const later = how.startsWith('added'), told = [], { [FIELD[kind]]: list } = asSap(one), second = later && found[kind === 'batch' ? 'serial' : 'batch'][0]; let n = null;
+        const look = async () => { const d = (await read('Drafts', n)).json, l = { ...one, line: d.DocumentLines[0].LineNum }, has = d.DocumentLines[0][FIELD[kind]]?.length ?? 0; return (shown(d, l) === own(l) ? 'SAP shows it' : has ? `SAP shows ${has} numbers` : 'SAP does not show it') + (second && d.DocumentLines.length !== 2 ? ', BUT THE OTHER LINE IS GONE' : ''); };
+        try {
+          const made = await sap('POST', 'Drafts', { DocObjectCode: '13', CardCode: customer, DocDate: day, DocDueDate: day, TaxDate: day, DocCurrency: 'UZS', NumAtCard: `MG-TRY ${kind}`, Comments: 'MG trial, deleted at once', DocumentLines: [{ ItemCode: f.item, Quantity: 1, PriceAfterVAT: 1000, WarehouseCode: f.whs, ...(later ? {} : { [FIELD[kind]]: list }) }, ...(second ? [{ ItemCode: second.item, Quantity: 1, PriceAfterVAT: 1000, WarehouseCode: second.whs }] : [])] });
+          n = made.json?.DocEntry; if (made.status !== 201 || n == null) { line(`${kind} number ${how}: the trial draft was refused: ${made.error}`); continue; }
+          if (!later) told.push(await look());
+          else for (const time of ['taken', 'the same once more']) {
+            const { json: d, version } = await read('Drafts', n); may = { numbers: n }; let r;
+            try { r = await sap('PATCH', `Drafts(${n})`, { DocumentLines: [asSap({ ...one, line: d.DocumentLines[0].LineNum })] }, version); } finally { may = {}; }
+            if (r.status >= 300) { told.push(`${time === 'taken' ? '' : `${time}: `}REFUSED: ${r.error}`); break; }
+            const seen = await look(); told.push(`${time}, ${seen}`); if (!seen.includes('GONE')) taken.add(kind);
+          }
+          line(`${kind} number ${how}: ${told.join('; ')}`);
+        } catch (e) { line(`${kind} number ${how}: ${e.message}. Run this once more`); } finally { if (n != null) await sap('DELETE', `Drafts(${n})`).catch(() => {}); }
+      }
+    }
+  } catch (e) { runs = false; line(`stopped: ${e.message}`); }
+  for (const ref of refs) for (const n of await search('Drafts', ref).catch(() => [])) await sap('DELETE', `Drafts(${n})`).catch(() => {}); // ours, from an answer that got lost
+  const still = []; for (const ref of refs) still.push(...await search('Drafts', ref).catch(() => ['?']));
+  line(still.length ? `STILL IN SAP, please delete there (Document Drafts): draft ${still.join(', ')}` : 'no trial draft is left in SAP');
+  line(runs && taken.size === 2 ? 'READY' : `NOT READY${runs ? `: ${Object.keys(found).filter((k) => !taken.has(k)).join(' and ')} not proved` : ''}`);
+  console.log('===== TO HERE ====='); await end();
+}
+
 let results = [], finished = [], busy = false, tick = null;
 const report = async () => { if (!results.length && !finished.length) return; await api({ results, finished }); results = []; finished = []; };
 const round = async () => {
   await report(); // what an earlier round could not tell
   for (;;) {
     const till = Date.now() + 300000; // nothing is written for a job older than that: our server offers it again after 10 minutes (a payment: 20)
-    const { docs, enabled, finish = [] } = await api({ take: true, program: 3 });
+    const { docs, enabled, finish = [] } = await api({ take: true, program: 4, numbers: able });
     if (!enabled) return 'the gate is off (Admin Bot: /mgsotuv)';
     if (!docs.length && !finish.length) return '';
     for (const doc of docs) {
       const r = { ...(await work(doc, till)), version: doc.version }; results.push(r);
-      say(`${r.ref}: ${words(r, doc.take_out)}`); await report();
+      const same = doc.take_out && goods(doc.body?.DocumentLines, ['ItemCode']) === goods(doc.sent, ['ItemCode']);
+      say(`${r.ref}: ${words(r, !doc.take_out ? '' : same ? 'another warehouse of the shop' : 'goods came back')}`); await report();
     }
     for (const job of finish) {
       const r = await complete(job, till), told = outcome(r); finished.push(r);
@@ -324,5 +521,6 @@ const go = async () => {
   if (has('once')) await end(/Trying again/.test(note) ? 1 : 0);
 };
 process.on('SIGINT', () => { clearInterval(tick); const t = setInterval(() => { if (!busy) { clearInterval(t); end(); } }, 200); });
+console.log(await searchable() ? 'Batch and serial numbers: SAP shows them.' : 'Batch and serial numbers: SAP does not show them to this user yet (run this once with --try-numbers).');
 if (!has('once')) console.log('Running. Keep this window open; Ctrl+C stops it.\n');
 await go(); tick = setInterval(go, Number(opt('every')) * 1000 || 20000); // asks "anything new?"; SAP is touched only when there is

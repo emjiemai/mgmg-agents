@@ -2331,7 +2331,7 @@ CREATE TABLE IF NOT EXISTS mg_gate_switch (
     set_by       TEXT         NOT NULL,
     set_at       TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
-ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS program INTEGER NOT NULL DEFAULT 1;  -- what the office program can do (2 = take its own draft out, 3 = finish.py)
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS program INTEGER NOT NULL DEFAULT 1;  -- what the office program can do (2 = take its own draft out, 3 = finish.py, 4 = batch and serial numbers)
 -- Real invoices and payments (23.12, mg_shop/finish.py). *_from: NULL = off; only receipts made after it. *_checked: a person has
 -- looked at the first one in SAP; until then only one is done.
 ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS pay_from TIMESTAMPTZ;
@@ -2359,3 +2359,15 @@ CREATE TABLE IF NOT EXISTS mg_gate_finish (                  -- one row per sale
     updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS mg_gate_finish_open ON mg_gate_finish (next_at) WHERE state IN ('open', 'sending');
+-- Batch and serial numbers (23.12, the owner: «we need to automate it too»). Two more switches, both off (NULL); they work only while
+-- real_from is on. numbers = the office program can look the numbers up in SAP.
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS batch_from TIMESTAMPTZ;
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS batch_checked BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS serial_from TIMESTAMPTZ;
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS serial_checked BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS numbers BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS needs TEXT[];                          -- batch / serial, as the program saw on SAP's item cards; NULL = not looked yet
+ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS ready BOOLEAN NOT NULL DEFAULT FALSE;  -- the numbers were there at its last look
+ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS scanned TEXT[] NOT NULL DEFAULT '{}';  -- the parts of MG's note with a digit in them; emptied once the sale is done
+ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS unknown TEXT[] NOT NULL DEFAULT '{}';  -- scanned, but SAP does not have it in this shop
+ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS chosen TEXT[] NOT NULL DEFAULT '{}';   -- «item: batch or serial number» found for it; with made_on: what the invoice was made with

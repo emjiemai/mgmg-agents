@@ -1349,8 +1349,8 @@ async def _set_mg_gate(target: str, query_id: str, decided_by: str, callback: di
         return "mg_gate_asked"
     if target in ("new", "on", "off", "retry", *finish.TARGETS):
         refused = await (finish if target in finish.TARGETS else gate).set_switch(target, decided_by, run_id)
-        await _answer(query_id, refused or {"off": "⏸ Тўхтатилди", "retry": "🔁 Навбатга қайтди", "nopay": "⏸ Тўхтатилди", "noreal": "⏸ Тўхтатилди",
-                                            "okpay": "✅ Давом этади", "okreal": "✅ Давом этади"}.get(target, "▶️ Ёқилди"))
+        await _answer(query_id, refused or ("🔁 Навбатга қайтди" if target == "retry" else "⏸ Тўхтатилди" if target == "off" or target.startswith("no")
+                                            else "✅ Давом этади" if target.startswith("ok") else "▶️ Ёқилди"))
         if refused:  # on the screen, not only in the pop-up
             text, keyboard = await gate.screen()
             why = f"❗️ {refused}\n\n" if target in finish.TARGETS else gate.NOT_ON

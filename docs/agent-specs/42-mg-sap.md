@@ -92,7 +92,7 @@ check». Two switches on `/mgsotuv`, each with its own question, each only for r
   person was faster, nothing is added.
 * 🧾 **Invoices:** a sale whose items need no serial and no batch number becomes a real A/R invoice by itself
   (`DraftsService_SaveDraftToDocument`). The owner's choice. **Of the shops' last 60 invoices (05–22.12) 13 were such**, 40 held a serial
-  number item, 7 a batch item (nearly all with several batches). MG has neither number, so those stay drafts for a person.
+  number item, 7 a batch item (nearly all with several batches). MG has neither number, so those stay drafts for a person (unless 📦 / 🔢 below are on).
 
 **What goes, what doesn't.** Only a plain sale: nothing came back, no credit, gift card or cashback, the money adds up to the goods. The
 account MG sends with each payment (`sap_account`) must be the one in `finish.ACCOUNTS` / `CASH` — cash Abay 50210, «999» 50211, Minor 50220,
@@ -115,8 +115,8 @@ an empty one is filled in here, for Humo only; for any other the sale is left to
    SAP's documentation leaves open (in which currency the sums are given).
 6. Never twice: `Remarks` = `MG-12 P1` is searched before every payment and after every answer, lost ones too; the invoice's `PaidToDateFC` must
    be exactly what our own payments make.
-7. Everything real is read back. The first thing that is not as sent (`wrong`) turns **both** switches off and the admin is told.
-8. ⏸ on the gate, or starting it anew, turns both off; they never come back by themselves. Nothing while MG's own SAP sending is on.
+7. Everything real is read back. The first thing that is not as sent (`wrong`) turns **every** switch here off and the admin is told.
+8. ⏸ on the gate, or starting it anew, turns them all off; they never come back by themselves. Nothing while MG's own SAP sending is on.
 
 VAT is SAP's own (the item card); on the 69 lines looked at it was always the card's group. Nothing is set or judged here.
 
@@ -147,6 +147,54 @@ products than the shop knows from BILLZ: 121 there are only in BILLZ, 58 only in
 
 Open: when a draft is added, the Billz → SAP check (spec 17) sees an invoice with no Billz cheque; the gateway doesn't send `NumAtCard`, so
 it can't tell MG's invoices apart yet. A record of which drafts accounting added isn't kept.
+
+### Batch and serial numbers (23.12, office program 4; built, both switches off)
+
+The owner, about the 47 of 60 invoices that stay drafts: «we need to automate it too, so you can start». Two more switches on `/mgsotuv`; they work
+only while 🧾 is on, each only for receipts made after it is pressed. MG itself is not changed.
+
+* 📦 **Batch items** (cables): the program takes the **oldest** batch SAP has in the shop's warehouse (admission date), the next oldest for the rest.
+  Locked and reserved ones are left alone. The seller does nothing.
+* 🔢 **Serial number items** (watches): before Pay the seller presses «Добавить заметку» (Izoh qo‘shish), scans the number on the box into
+  «Комментарий», «Применить». The program takes a number only if SAP has **exactly** it, for that item, in that shop's stock.
+
+**Which number is a match.** `finish.scanned` keeps the parts of the note that hold a digit (no names, no full phone number; a till with a Russian
+layout types `3ИД012345`: read as `3BL012345`); they are forgotten once the sale is done. The program looks for SAP's numbers in them, SAP's own and the maker's.
+A scanner puts nothing between two scans, so a number may stand inside a longer text; one of digits only must stand alone. One digit too many
+beside it, a second number that nobody sold, one number for two watches, the same one twice: a draft. **Never a guess, also not when only one is left.**
+A number **typed** wrongly that happens to be another watch of the shop can't be noticed by anybody: scan, don't type.
+
+| Stays a draft | |
+|---|---|
+| `no_number`, `count`, `places` | no number in the note / they don't fit the goods / in two warehouses of the shop: a person's, for good |
+| `unknown_number`, `no_batch` | SAP doesn't have it in this shop (yet): looked at again for 3 days, goes on by itself once the transfer is in SAP |
+| `no_search` | SAP doesn't let the program look |
+
+The number is written on SAP's draft too (`S/N …`), so accounting picks the same one.
+
+**How.** First the program only looks (also while 📦 / 🔢 are off: `/mgsotuv` counts how many would have worked). If the sale's switches allow it, the
+server gives it out again and the program puts the numbers on **our own untouched draft** (`PATCH Drafts(n)` with nothing but `BatchNumbers` /
+`SerialNumbers`, only if nobody saved it meanwhile), reads the draft again (same goods, same total) and makes it real as above. The goods are in another
+warehouse of the same shop → the server makes the draft again with that one (as for a return), at most 5 times.
+
+**The proof** after the invoice and before the payment: SAP didn't show the numbers of invoices when looked at on 23.12, so besides what the invoice shows, each
+chosen number must have left the stock. Otherwise `wrong`: all four switches go off. The same if the draft isn't the same after the numbers were put on it.
+Each kind does **one**, then waits for its own ✅.
+
+**What SAP has to allow.** Stock by number is only in SAP's tables OBTN / OBTQ, OSRN / OSRQ (on the Service Layer's list of allowed tables), read with two saved
+searches, `MGMG_BATCHES_1` and `MGMG_SERIALS_1`. A user who is no superuser may not make or run them until a superuser gives both: Administration → System
+Initialization → Authorizations → General Authorizations: «Modify SQL Queries in Service Layer» and, under «Service Layer SQL Query», the two searches.
+`node .\mg-sales-gate.mjs --try-numbers --self-signed` makes the searches once, says whether this user may run them, how the shops' numbers look (9s and
+As, not the numbers), and tries on a few drafts of its own (`MG-TRY`, deleted at once) how SAP keeps a number. Last line READY or NOT READY and why.
+
+**Tested 23.12** with the real server code and the real office program against a pretend SAP: 170 checks (every request lost before / after / error /
+expired session; SAP that hides the numbers, forgets them, adds them up, gives another watch out, drops the draft's other line; a person faster at every step; returns
+in the middle) and 48 random shop days, 705 sales, 371 of them made real with numbers: always the watch the note names, always the oldest batch,
+or a draft. Program 3 in the office keeps working with this server; its numbered sales stay drafts.
+**Not yet on the real SAP:** `--try-numbers` first.
+
+**How to start.** (1) New `mg-sales-gate.mjs` on the office computer, `--try-numbers` says READY; (2) accounting agrees to two things: always the oldest batch; a scanned number that
+matches SAP's makes the invoice real; (3) 📦, one cable, accounting looks, ✅; (4) 🔢 the same way.
 
 ## SAP → MG: goods coming in (2026-12-22)
 

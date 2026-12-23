@@ -66,11 +66,14 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   receipt acts); Render can't reach SAP, so the program runs on the office computer and types nothing twice (`NumAtCard` `MG-<№>`).
   **Returns / swaps / lower price (22.12):** a new MG receipt names the old one → sale still a draft: the program deletes its own untouched
   draft and puts in what the customer kept; added or another month: a draft credit memo; touched by a person: left alone, admin told.
-  A changed `mg-sales-gate.mjs` must be copied to the office computer by hand (it sends `program: 3`; raise it with the protocol).
+  A changed `mg-sales-gate.mjs` must be copied to the office computer by hand (it sends `program: 4`; the office may still run 3; raise it with the protocol).
   **23.12:** a draft in (22.12 20:44) and out after a return (23.12 10:21) proved on the real SAP; small items are **batch** items in SAP (MG has no batches). Bank transfer receipts (`sap_by_hand`) are never sent. 
   **Real invoices + payments (23.12, `finish.py`, accounting agreed; switched on by the owner 23.12: 💵 12:01, 🧾 12:38; a real sale is never removed, only returned — Murod):** 💵 the payment goes
   in once the invoice is real (accounts in `finish.ACCOUNTS` / `CASH`, must equal MG's; Humo 57202 filled in, MG has none); 🧾 a sale free of serial and batch items becomes real by itself
-  (13 of 60; the rest stay drafts). One at a time, first one waits for ✅, trial payment draft, read back, `wrong` = both off. Never switch them on yourself.
+  (13 of 60; the rest stay drafts). One at a time, first one waits for ✅, trial payment draft, read back, `wrong` = all off. Never switch them on yourself.
+  **Batch + serial numbers (23.12, the owner: «we need to automate it too»; built, 📦 / 🔢 off):** office program 4 takes the shop's oldest batch / the serial number the seller
+  scanned into MG's note, only if SAP has exactly it in that shop; else a draft, never a guess; proved by what left the stock. Needs `--try-numbers` READY in the office (two saved
+  searches in SAP; a superuser may have to allow them) and accounting's yes. Any change here: run the whole story again against a pretend SAP, every sale made real is a tax event.
   `/mgsap` = the older counts-only preview. **MG has its own SAP sender** (a friend's commit
   3419f8c, off by default, unchanged in `bc8131f`): only ONE route may post; its review is in spec 42. Gateway tool `get_accounts` (OACT,
   no balances) checks the accounts MG is set up with.
