@@ -32,7 +32,7 @@ the return is ``linked``. Every change of a document already given to it makes a
 older one, it looks again.
 
 States: held (something is missing: the reason, tried again every round) → waiting → sending → landed / failed (SAP said
-no; 🔁 tries again); linked and void = a return on its way / nothing of it goes to SAP. Only receipts made after ▶️. Admin Bot
+no; 🔁 tries again); linked and void = a return on its way / nothing of it goes to SAP (also: paid by bank transfer). Only receipts made after ▶️. Admin Bot
 sees counts, item names and SAP's words — never a sum.
 """
 
@@ -71,6 +71,7 @@ OBJECT_CODES = {"invoice": "13", "credit_note": "14"}  # SAP: A/R invoice, A/R c
 REF = re.compile(r"^MG-\d{1,9}(-R)?$")
 PROGRAM = 2                # the office program that can take its own draft out of SAP; an older one gets only new documents
 RESULTS = ("landed", "failed", "gone", "missing", "by_hand")
+BANK = "bank"              # paid by bank transfer: accounting enters the whole receipt by hand (MG's «sap_by_hand», 23.12)
 HANDS_OFF = ("missing", "by_hand")  # accounting dealt with this sale by hand: nothing about it is sent any more
 NO_ANSWER = "бир неча марта уринилди, SAP'дан жавоб келмади"
 OLD_PROGRAM = ("⚠️ Офисдаги дастур эски: қайтариш ва алмаштиришни SAP'да тузата олмайди. "
@@ -302,6 +303,12 @@ def _at(receipt: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(str(receipt["at"]).replace("Z", "+00:00"))
 
 
+def for_accounting(kind: str, receipt: dict[str, Any], original: dict[str, Any] | None) -> bool:
+    """MG: a receipt paid by bank transfer, fully or in part, is entered by accounting, and so is what comes back from it. Goods
+    that come back from a sale we did send are ours to put right, however the money went back."""
+    return bool((original if kind == "credit_note" and original else receipt).get("sap_by_hand"))
+
+
 async def _keep(receipt: dict[str, Any], original: dict[str, Any] | None, products: dict[str, dict[str, Any]],
                 mapping: sap_drafts.Mapping, res: Result) -> None:
     """One MG receipt → its documents: an invoice for what was sold; what came back (from ``original``) comes out of that
@@ -318,6 +325,8 @@ async def _keep(receipt: dict[str, Any], original: dict[str, Any] | None, produc
                 res.stop_names.append(body["NumAtCard"])
             elif old and old["state"] != "held":
                 continue
+            elif for_accounting(d.kind, receipt, original):
+                await _put(conn, receipt, d, body, "void", {}, res, error=BANK)
             elif d.kind == "invoice":
                 for r in returns:
                     body["Comments"] = _with_note(body["Comments"], r["note"])
@@ -586,6 +595,8 @@ def overview(sw: dict[str, Any] | None, counts: dict[str, int], problems: list[d
         lines.append(f"Офисдаги дастур охирги марта сўраган: {stamp(sw['seen_at'])}")
         lines.append(f"SAP'га қоралама бўлиб тушди: {counts.get('landed', 0)} · навбатда {counts.get('waiting', 0) + counts.get('sending', 0)}"
                      f" · кутмоқда {counts.get('held', 0)} · рад этилди {counts.get('failed', 0)}")
+        if counts.get(BANK):
+            lines.append(f"Банк ўтказмаси билан тўланган, SAP'га юборилмади (бухгалтерия қўлда киритади): {counts[BANK]}")
         if counts.get("void"):
             lines.append(f"Товари қайтгани учун SAP'да ҳужжати йўқ сотувлар: {counts['void']}")
         if on and sw["seen_at"] and sw["program"] < PROGRAM:
@@ -599,7 +610,7 @@ async def screen() -> tuple[str, dict[str, Any]]:
     from integrations.common.db import fetch_all
 
     sw = await switch()
-    counts = {r["state"]: r["n"] for r in await fetch_all("SELECT state, count(*) AS n FROM mg_gate "
+    counts = {r["state"]: r["n"] for r in await fetch_all("SELECT CASE WHEN error = 'bank' THEN 'bank' ELSE state END AS state, count(*) AS n FROM mg_gate "
                                                           "WHERE state <> 'void' OR kind = 'invoice' GROUP BY 1")}
     problems = await fetch_all("SELECT ref, state, blocks, error, take_out, original FROM mg_gate WHERE state IN ('held', 'failed') "
                                "OR (error = ANY(%s) AND updated_at > now() - interval '7 days') ORDER BY created_at DESC LIMIT 60",

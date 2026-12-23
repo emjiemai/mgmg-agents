@@ -81,6 +81,20 @@ back (MG keeps only the difference on an exchange). The replaced sale's remarks 
   stays, the admin gets SAP's words and what to do.
 * **To ask accounting:** how they want a return of an invoice they have already added: our draft credit memo, or cancelling by hand.
 
+### Real documents and payments (23.12, being prepared, not built)
+
+The owner: «it landed to drafts so now it needs to work for real … 50210 and etc». Their choice of three: **a sale without serial-number
+items becomes a real A/R invoice with its payment by itself; the rest stay drafts** until a person picks the serial number. To be off
+until switched on, after accounting agrees.
+
+* **MG `751cb04` (23.12)** gives each payment its SAP account (`sap_account` in `GET /api/sales/:id`: Abay cash 50210, Minor 50220, cards as in
+  the table below; Humo has none yet, 57202 in SAP). «Cancel the sale» in MG makes a full return receipt, so it goes the way above.
+* **The shop's last 57 invoices** (G.A._01, 05 since 20.11): 12 % VAT on every line, 40 hold an item with serial-number cards, 52 have one
+  payment of the same customer, day and sum. Payments: UZS, cash on 50210 / 50211 / 50220 / 50221 either as cash or as transfer, cards as transfer.
+* **Unknown until looked at:** SAP's public documentation does not say in which currency a UZS payment's sums are written while the
+  company's currency is USD. `scripts/mg-setup/mg-sap-look.mjs` (reads only, prints no sums) shows how the colleagues' payments are kept.
+* **Paid by bank transfer** (`sap_by_hand`, live 23.12): not sent at all, accounting enters it; the same for what comes back from it.
+
 Open: when a draft is added, the Billz → SAP check (spec 17) sees an invoice with no Billz cheque; the gateway doesn't send `NumAtCard`, so
 it can't tell MG's invoices apart yet. A record of which drafts accounting added isn't kept.
 

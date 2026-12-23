@@ -17807,6 +17807,15 @@ def test_mg_gate_returns_1222() -> None:
     js = script.read_text(encoding="utf-8")
     check("office program: it says which one it is", f"program: {gate.PROGRAM} }}" in js, True)
     check("...one place deletes, and only a draft", re.findall(r"'DELETE', ([^,)]+)", js), ["`Drafts(${drafts[0]}"])
+    bank, card = {"sap_by_hand": 1}, {"sap_by_hand": 0}
+    check("paid by bank transfer (23.12): accounting enters it and what comes back from it; goods back from a sale we sent stay ours",
+          [gate.for_accounting(*a) for a in (("invoice", bank, None), ("credit_note", bank, bank), ("credit_note", bank, card), ("invoice", bank, card),
+                                             ("invoice", card, None), ("invoice", {}, None))], [True, True, False, True, False, False])
+    check_true("...and /mgsotuv counts them apart from returned sales", "Банк ўтказмаси" in gate.overview(sw, {"bank": 1}, [], None, [])
+               and "Банк ўтказмаси" not in gate.overview(sw, {"void": 1}, [], None, []))
+    look = (root / "scripts" / "mg-setup" / "mg-sap-look.mjs").read_text(encoding="utf-8")
+    check_true("the look at SAP's payments (23.12) can only read", look.isascii() and "method === 'GET' || (method === 'POST' && ['Login', 'Logout'].includes(path))" in look
+               and re.findall(r"request\('(\w+)', '?(\w+)", look) == [("GET", "path"), ("POST", "Login"), ("POST", "Logout")])
     if not shutil.which("node"):
         return
     probe = r"""

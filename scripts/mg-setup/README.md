@@ -25,3 +25,5 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
    * A newer version of the file: copy it over the old one in the `mgmg-sap` folder, Ctrl+C in the open window, start it again. `/mgsotuv`
      says when the one in the office is too old.
    * Goods that come back: the program deletes a draft only if it made it itself and nobody has changed it; a real document never.
+7. **A look at SAP's payments** (`mg-sap-look.mjs`, reads only) - `node .\mg-sap-look.mjs --self-signed` in the `mgmg-sap` folder; copy what it
+   prints between the two lines. It shows field names, yes / no and percentages, no sums and no customers.

@@ -67,7 +67,9 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   **Returns / swaps / lower price (22.12):** a new MG receipt names the old one → sale still a draft: the program deletes its own untouched
   draft and puts in what the customer kept; added or another month: a draft credit memo; touched by a person: left alone, admin told.
   A changed `mg-sales-gate.mjs` must be copied to the office computer by hand (it sends `program: 2`; raise it with the protocol).
-  Tested only against a pretend SAP so far. `/mgsap` = the older counts-only preview. **MG has its own SAP sender** (a friend's commit
+  **23.12:** first draft landed in the real SAP (22.12 20:44). Bank transfer receipts (`sap_by_hand`) are never sent. The owner chose: sales
+  without serial-number items → a real invoice + payment (MG's `sap_account`: 50210 …) by itself, the rest drafts; not built yet, waits for `mg-sap-look.mjs`.
+  `/mgsap` = the older counts-only preview. **MG has its own SAP sender** (a friend's commit
   3419f8c, off by default, unchanged in `bc8131f`): only ONE route may post; its review is in spec 42. Gateway tool `get_accounts` (OACT,
   no balances) checks the accounts MG is set up with.
 - **SAP → MG goods coming in** (2026-12-22, the owner, `mg_shop/stock_in.py` + `writer.py`, spec 42): SAP lines into the
