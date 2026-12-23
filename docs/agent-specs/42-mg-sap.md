@@ -191,7 +191,35 @@ Not yet run against the live MG.
 
 A product on sale in one shop but priced 0 in the shop the goods come to waits (`no_price`): the till would sell it for 0.
 
-Open: G.A._02 (Tanita, sold at Abay) needs its own MG shop or it is left out (one MG shop = one warehouse).
+### Several warehouses for one shop (23.12)
+
+The owner: «G.A._02 (Tanita), 10, 06 — these warehouses have to be added too; now it takes from G.A._01 and 05, let them join those».
+`MG_SAP_WAREHOUSES` = `Abay=G.A._01,G.A._02,10,06;Minor=05`: a comma between a shop's warehouses, **the first is the main one**; a warehouse under
+two shops stops everything (`whs_twice`). MG has no warehouses inside a shop, so their goods are simply that shop's goods at the till.
+
+SAP on 23.12 16:02: G.A._02 Garmin Tanita 15 kinds / 89 pieces (18 invoices since 24.09, all by Abay's user), 10 Garmin Ambasador 14 / 16, 06 **Faulty
+Product Garmin** 16 / 18. From 10 and 06 SAP has never sold anything; their goods came from both shops. Under Abay by default (our choice, one word in the
+setting). **Goods of 06 are sold at the till like good ones, at full price**: the question before 📥 says so.
+
+* **Adding one:** change the setting in Render → `/mgkirim` shows 🆕 and **📥 Янги омбор қолдиғини киритиш** while the goods-in keeps running. Until 📥 is
+  pressed nothing of the new warehouses goes in (`mg_stock_switch.warehouses` = the ones whose stock is in MG): otherwise last month's transfers would come in
+  and then be counted again with the stock.
+* **What 📥 does then** (`opening.added_plan`): one import for the shop with all its new warehouses (all or none after a break). MG's names and prices stay; a
+  product on sale elsewhere but priced 0 here gets BILLZ's price or waits; one MG doesn't have gets a card with BILLZ's prices, or an inactive one. BILLZ's
+  shelf without SAP stock adds nothing (that was for the empty shops).
+* **Never counted twice:** a piece that came to the new warehouse from a warehouse MG had already is still in MG, so it is taken off, at shop level (it may
+  have gone on from 10 to 06), and named; from another shop: a person moves it in MG. A piece that left the new warehouse for one MG has is new goods there
+  (`queued`). Remembered per SAP line (`mg_stock_in.reason = in_mg`), so a second press after a break counts the same.
+* **Afterwards:** into any of a shop's warehouses from outside → comes in as before; between two of the same shop → nothing changes in MG (`same_shop`);
+  from another MG shop → a person. A warehouse taken out of the setting later keeps its goods in MG: a person writes them off there.
+* **Sales** (`sap_drafts._warehouse`): each SAP line gets the shop's first warehouse where SAP has enough of the item, else where it has the most, else the main
+  one (stock of the last push, ≤ 30 min old). Goods kept or brought back keep the warehouse they were sold from. The till's cash account goes by the
+  shop, not by the warehouse (50210 for all of Abay). The office program didn't change.
+
+**Tested 23.12** on this machine with the real MG server (clone, `751cb04`) and a throwaway database: 23 checks of one story, 63 random worlds (1 932
+transfers, 236 lost answers) compared with an independent count, 0 differences; the sales harness (76 checks, 8 random days) as before, + 7 for the warehouses. A dry run on
+the real data, reading only: all 45 lines go in, 123 pieces, nothing left out; Abay 347 → 370 kinds, 737 → 860 pieces; 5 new cards with a price, one
+without (BC-545); BC-3333 and BC-730 PK go onto MG's inactive cards.
 
 ### Opening stock (`opening.py`, 📥 on `/mgkirim`)
 
@@ -205,7 +233,7 @@ The owner, 22.12: «delete fake data from MG's database and then fill it with re
   inactive, 7 left out (2 share a barcode, 5 not for sale). No price, or two different ones → inactive card, the admin gets the names. MG gives a new
   card's price to every shop, so an item BILLZ prices in one shop only has that price in both.
 * Items on BILLZ's shelf that SAP counts as 0 get a card without stock, so they can be counted.
-* Only into a shop without stock; one import per shop (`[SAP-OPEN-<whs>]`), safe to press again after a break. The stock and the
+* Only into a shop without stock (a warehouse added later: see «Several warehouses»); one import per shop (`[SAP-OPEN-<whs>]`), safe to press again after a break. The stock and the
   baseline are read in one transaction: a transfer is in the opening stock or comes later, never both.
 
 ### Test data out, one test item into SAP (`scripts/mg-setup/`, its README has the steps)
@@ -262,7 +290,7 @@ sales on credit, gift cards, cashback, a named customer, a seller not in SAP, of
 |---|---|---|
 | `MG_SHOP_URL` | `https://mg-xxxx.onrender.com` | https only |
 | `MG_SHOP_LOGIN` / `MG_SHOP_PASSWORD` | | the read-only MG user |
-| `MG_SAP_WAREHOUSES` | `Abay=G.A._01;Minor=05` | MG shop names → SAP warehouses |
+| `MG_SAP_WAREHOUSES` | `Abay=G.A._01,G.A._02,10,06;Minor=05` | MG shop names → SAP warehouses, a shop's main one first |
 | `MG_SAP_CARD_CODE` | | SAP walk-in customer (the shop's hand-made invoices mostly use «B2C клиенты») |
 | `MG_SAP_MODE` | `receipt` (default) / `daily` | |
 

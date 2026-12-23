@@ -2277,6 +2277,10 @@ CREATE TABLE IF NOT EXISTS mg_stock_switch (
     set_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
+-- Warehouses whose stock is in MG: only goods into these count, so one added to a shop later waits for its opening stock (23.12). Started with two.
+ALTER TABLE mg_stock_switch ADD COLUMN IF NOT EXISTS warehouses TEXT[];
+UPDATE mg_stock_switch SET warehouses = '{05,G.A._01}' WHERE warehouses IS NULL;
+
 -- MG sales → SAP, as document drafts (2026-12-22, integrations/mg_shop/gate.py, spec 42). One row per SAP document a
 -- receipt makes; ref = the document's customer reference in SAP, so it is never made twice. held = something is missing
 -- (blocks); waiting → sending (given to the office program) → landed (doc_entry = SAP's number) / failed (SAP's words).

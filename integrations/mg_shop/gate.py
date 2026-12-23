@@ -336,6 +336,8 @@ async def _keep(receipt: dict[str, Any], original: dict[str, Any] | None, produc
             else:
                 sale = await _one(conn, "SELECT * FROM mg_gate WHERE receipt_id = %s AND kind = 'invoice' FOR UPDATE",
                                   str(receipt.get("parent_id")))
+                if sale:
+                    body["DocumentLines"] = _same_warehouse(body["DocumentLines"], sale)
                 if original and sale and sale["found_as"] != "Invoices" and f"{sale['day']:%Y-%m}" == f"{d.day:%Y-%m}":
                     await _take_out(conn, sale, original, receipt, d, body, products, mapping, res)
                 else:
@@ -344,6 +346,12 @@ async def _keep(receipt: dict[str, Any], original: dict[str, Any] | None, produc
 
 async def _one(conn: Any, sql: str, *args: Any) -> dict[str, Any] | None:
     return await (await conn.execute(sql, args)).fetchone()
+
+
+def _same_warehouse(lines: list[dict[str, Any]], sale: dict[str, Any]) -> list[dict[str, Any]]:
+    """Goods the customer keeps or brings back stay with the warehouse they were sold from, wherever SAP has that item now."""
+    sold_from = {x["ItemCode"]: x["WarehouseCode"] for x in sale["sent"] or sale["body"]["DocumentLines"] if x.get("WarehouseCode")}
+    return [{**x, "WarehouseCode": sold_from[x["ItemCode"]]} if x["ItemCode"] in sold_from else x for x in lines]
 
 
 async def _taken(conn: Any, ref: str) -> list[dict[str, Any]]:
@@ -385,7 +393,7 @@ async def _take_out(conn: Any, sale: dict[str, Any], original: dict[str, Any], r
     await finish.halt(conn, ref, rest is not None)
     if blocks and sale["handed"]:  # SAP has frozen an item the customer kept: the draft there stays as it is until that is solved
         return await _put(conn, receipt, d, body, "held", blocks, res, ref)
-    new = json.dumps({**sale["body"], "DocumentLines": rest.payload["DocumentLines"] if rest else [],
+    new = json.dumps({**sale["body"], "DocumentLines": _same_warehouse(rest.payload["DocumentLines"], sale) if rest else [],
                       "Comments": _with_note(str(sale["body"]["Comments"]), back["note"])}, ensure_ascii=False)
     if sale["state"] == "sending":  # in the office program's hands at this moment: its answer decides, never two at work on one number
         await conn.execute("UPDATE mg_gate SET body = %s::jsonb, version = version + 1, take_out = TRUE WHERE ref = %s", (new, ref))

@@ -77,7 +77,8 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
 - **SAP → MG goods coming in** (2026-12-22, the owner, `mg_shop/stock_in.py` + `writer.py`, spec 42): SAP lines into the
   shops' warehouses (`stock_moves`; the shops get goods by **transfer** from 01 / 02, never by a supplier receipt) → a
   finished import in MG, API loop 5 min; Admin Bot `/mgkirim` ▶️ from now / ⏸ / 🔁, **off until ▶️**. Unknown items = inactive
-  card, no price (the till would sell price 0 for 0). `mg_stock_in` = one row per SAP line, never twice; stops while MG's own
+  card, no price (the till would sell price 0 for 0). **Several warehouses per shop (23.12):** `Abay=G.A._01,G.A._02,10,06;Minor=05`, main one first (06 = faulty goods);
+  one added later waits for 📥 (`mg_stock_switch.warehouses`), MG's prices stay; a sale's line = the warehouse SAP has the item in, a return the same one. `mg_stock_in` = one row per SAP line, never twice; stops while MG's own
   SAP sending is on (it would go back to SAP). `client.py` stays read-only; only `writer.py` writes to MG (4 calls).
   **Opening stock** (22.12, `mg_shop/opening.py`, 📥 on `/mgkirim`): SAP's quantities (the owner's choice; SAP ≠ BILLZ on many items →
   shops count before selling) + BILLZ's prices, empty shops only. `scripts/mg-setup/`: clean MG's test data (MG's Render Shell), one

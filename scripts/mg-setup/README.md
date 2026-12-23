@@ -9,7 +9,8 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
 2. **MG, Settings** - a role with View catalog, Edit catalog, View warehouse documents, Imports and purchase orders
    (+ View all sales for `/mgsap`), and an employee with that role.
 3. **Render, service `mgmg-api`, Environment** - `MG_SHOP_URL`, `MG_SHOP_LOGIN`, `MG_SHOP_PASSWORD`,
-   `MG_SAP_WAREHOUSES` = `Abay=G.A._01;Minor=05` (the shops' names exactly as in MG).
+   `MG_SAP_WAREHOUSES` = `Abay=G.A._01,G.A._02,10,06;Minor=05` (the shops' names exactly as in MG; a shop's main warehouse first).
+   A warehouse added here later: Admin Bot `/mgkirim` → 📥 puts its stock into MG, prices MG has stay.
 4. **Admin Bot `/mgkirim`** - when it shows a green tick, press the opening-stock button: SAP's quantities, BILLZ's prices, then
    the automatic goods-in is on. Before the shops sell in MG they count everything (Products, Stocktaking).
 5. **Test item out of SAP** - `TEST-MG-1` was created once on 22.12.2026 as a test. Nothing more is added to SAP (the owner: "it

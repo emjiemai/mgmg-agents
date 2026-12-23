@@ -6,7 +6,9 @@ kerak» — «Billz» here is MG, our own shop system (emjiemai/mg).
 **What counts as goods coming in.** In SAP nothing is received from a supplier straight into a shop (45 days checked
 22.12): goods receipts land in 01 / 02 and reach the shops by *stock transfer*. So every line that brings goods INTO a
 warehouse of ``MG_SAP_WAREHOUSES`` counts: a goods receipt PO, a goods receipt, a transfer from a warehouse that is no
-MG shop. A transfer between two MG shops is not new goods: left for a person (reason ``shop_move``).
+MG shop. A transfer between two MG shops is not new goods: left for a person (reason ``shop_move``). A shop may have several
+warehouses (23.12: Abay also has Tanita's, the ambassador's and the faulty goods'); a transfer between them changes nothing in MG,
+and one added to the setting later counts from the moment its own stock is put into MG (``opening.py``).
 
 **How.** The SAP push (every 30 min) already keeps those lines in ``stock_moves``. ``tick`` (API loop, 5 min) takes the
 ones not handled yet and makes one finished «Import» in MG per SAP document and shop. SAP is not touched at all.
@@ -37,7 +39,7 @@ from typing import Any, Callable, Iterable
 from integrations.common.config import settings
 from integrations.common.logging_setup import setup_logging
 from integrations.mg_shop.client import MgShopError
-from integrations.mg_shop.sap_drafts import parse_warehouses
+from integrations.mg_shop.sap_drafts import all_warehouses, parse_warehouses
 from integrations.mg_shop.writer import RIGHTS, MgRefused, MgStockWriter
 
 log = setup_logging("mg_stock_in")
@@ -65,6 +67,8 @@ HOLDS = {
     "mg_refused": "MG қабул қилмади",
     "no_price": "MG'да фаол, лекин бу дўконда нархи йўқ (касса 0 сўмга сотиб юборарди) — нархини қўйинг",
     "draft_left": "MG'да қоралама бўлиб қолди, ўзи ёпилмаяпти — MG → Kirim'да қўлда якунланг",
+    "queued": "навбатда, ўзи киради",
+    "in_mg": "дўконнинг ўз омборидан кўчирилган, MG'да бор деб ҳисобланди",
 }
 STOPS = {
     "mg_sap_on": "MG'нинг ўз SAP юборувчиси ёқиқ: кирим SAP'га қайтиб, товар икки марта кирарди. Ўчирилсин",
@@ -155,7 +159,10 @@ def comment(line: Line, ref: str) -> str:
     return f"SAP {KIND_WORDS[line.kind]} №{line.num or line.entry} · {line.day:%d.%m.%Y} [{ref}]"
 
 
-def stop_reason(boot: dict[str, Any], shops: dict[str, str], sap_warehouses: Iterable[str]) -> tuple[str | None, list[str]]:
+Shops = dict[str, tuple[str, ...]]  # MG shop name (lower case) → its SAP warehouses
+
+
+def stop_reason(boot: dict[str, Any], shops: Shops, sap_warehouses: Iterable[str]) -> tuple[str | None, list[str]]:
     """Why nothing may be put into MG now: (a STOPS key or None, names)."""
     if boot.get("sap") is not False:  # on — or an MG version that doesn't say
         return "mg_sap_on", []
@@ -164,22 +171,40 @@ def stop_reason(boot: dict[str, Any], shops: dict[str, str], sap_warehouses: Ite
         missing = [label for right, label in RIGHTS.items() if right not in (user.get("permissions") or [])]
         if missing:
             return "rights", missing
-    twice = [w for w, n in Counter(shops.values()).items() if n > 1]
+    twice = [w for w, n in Counter(w for whs in shops.values() for w in whs).items() if n > 1]
     if twice:
         return "whs_twice", twice
     known = {str(s.get("name") or "").strip().lower() for s in boot["shops"]}
     lost = [name for name in shops if name not in known]
     if lost:
         return "no_shop", lost
-    unknown = sorted(set(shops.values()) - set(sap_warehouses))
+    unknown = sorted(set(all_warehouses(shops)) - set(sap_warehouses))
     return ("no_warehouse", unknown) if unknown else (None, [])
 
 
-def split_shop_moves(lines: list[Line], shop_warehouses: Iterable[str]) -> tuple[list[Line], list[Line]]:
-    """(goods new to the shops, transfers from one MG shop to another). A line being sent is always the first kind."""
-    own = set(shop_warehouses)
-    moves = [x for x in lines if x.kind == "transfer" and x.from_whs in own and x.state != "sending"]
-    return [x for x in lines if x not in moves], moves
+def split_moves(lines: list[Line], shops: Shops) -> tuple[list[Line], list[Line], list[Line]]:
+    """(goods new to the shop, transfers from another MG shop, transfers inside one shop). Decided when a line is first seen: one being
+    sent, or held as new goods, stays new goods whatever warehouse is added to the setting later."""
+    shop = {w: name for name, whs in shops.items() for w in whs}
+    new: list[Line] = []
+    moves: list[Line] = []
+    inside: list[Line] = []
+    for x in lines:
+        known = x.state == "sending" or (x.state == "held" and x.reason != "shop_move")
+        src = shop.get(x.from_whs or "") if x.kind == "transfer" and not known else None
+        (new if src is None else inside if src == shop.get(x.whs) else moves).append(x)
+    return new, moves, inside
+
+
+def opened(shops: Shops, sw: dict[str, Any] | None) -> Shops:
+    """The shops with only the warehouses whose stock is in MG."""
+    have = set((sw or {}).get("warehouses") or [])
+    return {name: tuple(w for w in whs if w in have) for name, whs in shops.items()}
+
+
+def not_opened(shops: Shops, sw: dict[str, Any] | None) -> list[str]:
+    """Warehouses added to the setting since this was started: their stock is still to be put into MG (📥)."""
+    return [w for name, whs in shops.items() for w in whs if w not in opened(shops, sw)[name]] if sw else []
 
 
 # ---------------------------------------------------------------------------------------------------- database
@@ -187,7 +212,7 @@ def split_shop_moves(lines: list[Line], shop_warehouses: Iterable[str]) -> tuple
 async def switch() -> dict[str, Any] | None:
     from integrations.common.db import fetch_one
 
-    return await fetch_one("SELECT enabled, from_day, started_at, stop, stop_names FROM mg_stock_switch")
+    return await fetch_one("SELECT enabled, from_day, started_at, stop, stop_names, warehouses FROM mg_stock_switch")
 
 
 async def last_push() -> datetime | None:
@@ -213,11 +238,7 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
                 "SELECT kind, doc_entry, line_num, 'before' FROM stock_moves WHERE kind = ANY(%s) "
                 "ON CONFLICT (kind, doc_entry, line_num) DO UPDATE SET state = 'before', reason = NULL, updated_at = now() "
                 "WHERE mg_stock_in.state = 'held'", (list(KINDS),))
-            await conn.execute(
-                "INSERT INTO mg_stock_switch (id, enabled, from_day, set_by) VALUES (TRUE, TRUE, %s, %s) "
-                "ON CONFLICT (id) DO UPDATE SET enabled = TRUE, from_day = EXCLUDED.from_day, set_by = EXCLUDED.set_by, "
-                "started_at = now(), set_at = now(), stop = NULL, stop_names = '{}'",
-                (today_local() - timedelta(days=BACKDATED_DAYS), by))
+            await conn.execute(*started(by, today_local()))
     elif target == "on":
         if not await execute("UPDATE mg_stock_switch SET enabled = TRUE, set_by = %s, set_at = now()", (by,)):
             return "never_started"
@@ -226,6 +247,14 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
     await log_action(agent=AGENT, action=f"switch_{target}", target_system="postgres", status="success", run_id=run_id,
                      mode="write", payload={})
     return ""
+
+
+def started(by: str, today: date) -> tuple[str, tuple[Any, ...]]:
+    """On from now, for every warehouse of the setting."""
+    return ("INSERT INTO mg_stock_switch (id, enabled, from_day, set_by, warehouses) VALUES (TRUE, TRUE, %s, %s, %s) "
+            "ON CONFLICT (id) DO UPDATE SET enabled = TRUE, from_day = EXCLUDED.from_day, set_by = EXCLUDED.set_by, "
+            "warehouses = EXCLUDED.warehouses, started_at = now(), set_at = now(), stop = NULL, stop_names = '{}'",
+            (today - timedelta(days=BACKDATED_DAYS), by, all_warehouses(parse_warehouses(settings.mg_sap_warehouses))))
 
 
 async def pending(warehouses: list[str], from_day: date) -> list[Line]:
@@ -259,11 +288,12 @@ async def sap_cards(codes: Iterable[str]) -> dict[str, dict[str, Any]]:
                         "barcode_twice": bool(r["twice"]), "sold": r["sell"] != "N"} for r in rows}
 
 
-async def sap_warehouse_codes() -> set[str]:
+async def sap_warehouses() -> dict[str, str]:
+    """SAP's warehouses: code → name."""
     from integrations.common.db import fetch_all
 
-    return {r["code"] for r in await fetch_all(
-        "SELECT raw->>'WhsCode' AS code FROM v_sap_gateway_latest WHERE tool = 'warehouses'") if r["code"]}
+    return {r["code"]: r["name"] or r["code"] for r in await fetch_all(
+        "SELECT raw->>'WhsCode' AS code, raw->>'WhsName' AS name FROM v_sap_gateway_latest WHERE tool = 'warehouses'") if r["code"]}
 
 
 async def _mark(lines: Iterable[Line], state: str, *, reason: str | None = None, ref: str | None = None,
@@ -330,13 +360,16 @@ async def run(run_id: uuid.UUID, *, force: bool = False, client: Callable[[], Mg
         return await _run(sw, shops, run_id, force, client)
 
 
-async def _run(sw: dict[str, Any], shops: dict[str, str], run_id: uuid.UUID, force: bool,
+async def _run(sw: dict[str, Any], shops: Shops, run_id: uuid.UUID, force: bool,
                client: Callable[[], MgStockWriter]) -> Result:
     from integrations.common.db import audited, execute
 
     global _held_tried
     res = Result(cancelled=await _cancelled_later())
-    lines, moves = split_shop_moves(await pending(sorted(set(shops.values())), sw["from_day"]), shops.values())
+    own = opened(shops, sw)
+    lines, moves, inside = split_moves(await pending(all_warehouses(own), sw["from_day"]), own)
+    if inside:
+        await _mark(inside, "before", reason="same_shop")
     await _hold(moves, "shop_move", res)
     held_due = force or time.monotonic() - _held_tried >= HELD_EVERY or _held_tried == 0.0
     if not held_due:
@@ -409,9 +442,9 @@ async def _finish(mg: MgStockWriter, doc_id: str, lines: list[Line], ref: str, r
         return False
 
 
-async def _into_mg(mg: MgStockWriter, lines: list[Line], shops: dict[str, str], res: Result) -> None:
+async def _into_mg(mg: MgStockWriter, lines: list[Line], shops: Shops, res: Result) -> None:
     boot = await mg.boot()
-    res.stop, res.stop_names = stop_reason(boot, shops, await sap_warehouse_codes())
+    res.stop, res.stop_names = stop_reason(boot, shops, await sap_warehouses())
     if res.stop:
         res.status = "stopped"
         return
@@ -420,10 +453,10 @@ async def _into_mg(mg: MgStockWriter, lines: list[Line], shops: dict[str, str], 
     shop_ids = {str(s["name"]).strip().lower(): (str(s["id"]), str(s["name"]).strip()) for s in boot["shops"]}
     made = 0
     for shop_key, whs in shops.items():
-        docs: dict[tuple[str, int], list[Line]] = defaultdict(list)
+        docs: dict[tuple[str, int, str], list[Line]] = defaultdict(list)
         for x in lines:
-            if x.whs == whs:
-                docs[x.doc].append(x)
+            if x.whs in whs:
+                docs[(*x.doc, x.whs)].append(x)
         if not docs:
             continue
         shop_id, shop_name = shop_ids[shop_key]
@@ -533,7 +566,7 @@ async def check(client: Callable[[], MgStockWriter] = MgStockWriter) -> tuple[st
     try:
         async with client() as mg:
             boot = await mg.boot()
-            stop, names = stop_reason(boot, shops, await sap_warehouse_codes())
+            stop, names = stop_reason(boot, shops, await sap_warehouses())
             if stop:
                 return stop, names, []
             shop_ids = [str(s["id"]) for s in boot["shops"] if str(s["name"]).strip().lower() in shops]
@@ -566,7 +599,7 @@ async def counts(warehouses: list[str]) -> dict[str, Any]:
     return {"sent": sent, "held": held, "month": month}
 
 
-def overview(sw: dict[str, Any] | None, shops: dict[str, str], push_at: datetime | None, c: dict[str, Any],
+def overview(sw: dict[str, Any] | None, shops: Shops, push_at: datetime | None, c: dict[str, Any],
              checked: tuple[str | None, list[str], list[str]]) -> str:
     from integrations.common.timeutil import to_local
 
@@ -574,10 +607,12 @@ def overview(sw: dict[str, Any] | None, shops: dict[str, str], push_at: datetime
     on = bool(sw and sw["enabled"])
     lines = ["📦 <b>SAP → MG: товар кирими</b>",
              f"Ҳолат: ▶️ Ёқилган ({stamp(sw['started_at'])} дан кейинги ҳужжатлар)" if on else "Ҳолат: ⏸ Ўчиқ",
-             "Дўконлар: " + ", ".join(f"{escape(name.title())} ← {escape(whs)}" for name, whs in shops.items()),
+             "Дўконлар: " + "; ".join(f"{escape(name.title())} ← {escape(', '.join(whs))}" for name, whs in shops.items()),
              f"SAP маълумоти охирги марта келган: {stamp(push_at)}"]
     stop, names, no_price = checked
     lines.append(_stop_line(stop, names) if stop else "✅ MG уланди, ҳуқуқлар ва дўконлар жойида")
+    if new := not_opened(shops, sw):
+        lines.append(f"🆕 Созламага қўшилган, қолдиғи MG'да ҳали йўқ омбор: {_names(new)}. 📥 ни босинг: шундан кейин уларнинг товари ҳам кўринади")
     if sw:
         lines.append(f"MG'га кирди: {c['sent']['docs']} ҳужжат, {c['sent']['lines']} қатор · охиргиси {stamp(c['sent']['last'])}")
     else:
@@ -591,12 +626,14 @@ def overview(sw: dict[str, Any] | None, shops: dict[str, str], push_at: datetime
     return "\n".join(lines)
 
 
-def buttons(sw: dict[str, Any] | None) -> dict[str, Any]:
+def buttons(sw: dict[str, Any] | None, new: list[str] | None = None) -> dict[str, Any]:
+    """``new``: warehouses added to the setting while this is on."""
     def b(text: str, target: str) -> dict[str, str]:
         return {"text": text, "callback_data": f"{SWITCH_PREFIX}:{target}"}
 
     if sw and sw["enabled"]:
-        return {"inline_keyboard": [[b("🔁 Ҳозир текшириш", "now"), b("⏸ Тўхтатиш", "off")]]}
+        added = [[b(f"📥 Янги омбор қолдиғини киритиш ({len(new)})", "open")]] if new else []
+        return {"inline_keyboard": added + [[b("🔁 Ҳозир текшириш", "now"), b("⏸ Тўхтатиш", "off")]]}
     opening = [b("📥 Бошланғич қолдиқни киритиш", "open")]  # opening.py: SAP's stock + BILLZ's prices, then ▶️
     if sw:
         return {"inline_keyboard": [[b("▶️ Давом этиш", "on")], [b("🔄 Шу пайтдан бошлаш", "new")], opening]}
@@ -616,7 +653,7 @@ async def screen() -> tuple[str, dict[str, Any]]:
     shops = parse_warehouses(settings.mg_sap_warehouses)
     if not configured() or not shops:
         return ("📦 SAP → MG: уланмаган. Render'да MG_SHOP_URL, MG_SHOP_LOGIN, MG_SHOP_PASSWORD ва MG_SAP_WAREHOUSES керак "
-                "(масалан «Abay=G.A._01;Minor=05»). MG фойдаланувчисининг ҳуқуқлари: "
+                "(масалан «Abay=G.A._01,G.A._02;Minor=05»). MG фойдаланувчисининг ҳуқуқлари: "
                 + ", ".join(f"«{x}»" for x in RIGHTS.values()) + "."), {"inline_keyboard": []}
     sw = await switch()
-    return overview(sw, shops, await last_push(), await counts(sorted(set(shops.values()))), await check()), buttons(sw)
+    return overview(sw, shops, await last_push(), await counts(all_warehouses(shops)), await check()), buttons(sw, not_opened(shops, sw))

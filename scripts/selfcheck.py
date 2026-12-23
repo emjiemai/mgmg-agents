@@ -17539,10 +17539,16 @@ def test_mg_stock_in_1222() -> None:
 
     check("reference and MG comment", (si.reference(line(0, "A"), 2), si.comment(line(0, "A"), "SAP-T1234-05-2")),
           ("SAP-T1234-05-2", "SAP кўчириш №77 · 22.12.2026 [SAP-T1234-05-2]"))
-    new, moves = si.split_shop_moves([line(0, "A"), line(1, "B", src="G.A._01"), line(2, "C", src="G.A._01", state="sending"),
-                                      line(3, "D", kind="receipt", src=None)], ["G.A._01", "05"])
-    check("shop → shop transfers aren't new goods (one being sent is settled first)",
-          ([x.item for x in new], [x.item for x in moves]), (["A", "C", "D"], ["B"]))
+    shops = {"garmin abay": ("G.A._01", "G.A._02", "06"), "garmin minor": ("05",)}
+    split = si.split_moves([line(0, "A"), line(1, "B", src="G.A._01"), line(2, "C", src="G.A._01", state="sending"), line(3, "D", kind="receipt", src=None),
+                            line(4, "E", whs="06", src="G.A._01"), line(5, "F", whs="G.A._02", src="05"), line(6, "G", whs="G.A._02", src="01"),
+                            line(7, "H", src="06", state="held", reason="queued"), line(8, "I", whs="06", src="05", state="held", reason="shop_move")], shops)
+    check("shop → shop transfers aren't new goods (one being sent is settled first); inside one shop nothing changes (23.12)",
+          [[x.item for x in part] for part in split], [["A", "C", "D", "G", "H"], ["B", "F", "I"], ["E"]])
+    sw = {"enabled": True, "warehouses": ["05", "G.A._01"], "started_at": None}
+    check("a warehouse added to the setting waits until its stock is in MG (23.12)",
+          (si.opened(shops, sw), si.not_opened(shops, sw), si.not_opened(shops, {**sw, "enabled": False}), si.not_opened(shops, None)),
+          ({"garmin abay": ("G.A._01",), "garmin minor": ("05",)}, ["G.A._02", "06"], ["G.A._02", "06"], []))
 
     def card(code: str, barcode: str = "", twice: bool = False, sold: bool = True) -> dict[str, Any]:
         return {"code": code, "name": f"SAP {code}", "barcode": barcode, "barcode_twice": twice, "sold": sold}
@@ -17561,7 +17567,7 @@ def test_mg_stock_in_1222() -> None:
           [("1", None), ("2", None), ("3", None), (None, "sku_twice"), (None, "not_a_product"), (None, "not_a_product"),
            (None, "barcode_other"), (None, "barcode_twice"), (None, None)])
 
-    shops = {"garmin abay": "G.A._01", "garmin minor": "05"}
+    shops = {"garmin abay": ("G.A._01",), "garmin minor": ("05",)}
     boot = {"sap": False, "user": {"is_owner": False, "permissions": list(RIGHTS)},
             "shops": [{"id": "s1", "name": "Garmin Abay"}, {"id": "s2", "name": "Garmin Minor "}]}
     whs = {"01", "02", "05", "G.A._01"}
@@ -17571,7 +17577,7 @@ def test_mg_stock_in_1222() -> None:
     check("a right, a shop, a warehouse missing, one warehouse twice: named", [
         si.stop_reason({**boot, "user": {"permissions": ["products.view", "products.edit", "stock.view"]}}, shops, whs),
         si.stop_reason({**boot, "shops": boot["shops"][:1]}, shops, whs), si.stop_reason(boot, shops, whs - {"05"}),
-        si.stop_reason(boot, {"garmin abay": "05", "garmin minor": "05"}, whs)],
+        si.stop_reason(boot, {"garmin abay": ("G.A._01", "05"), "garmin minor": ("05",)}, whs)],
         [("rights", ["Imports and purchase orders"]), ("no_shop", ["garmin minor"]), ("no_warehouse", ["05"]), ("whs_twice", ["05"])])
 
     calls: list[tuple[str, str, Any]] = []
@@ -17640,6 +17646,7 @@ def test_mg_stock_in_1222() -> None:
     push = lambda sw: [b["callback_data"] for row in si.buttons(sw)["inline_keyboard"] for b in row]  # noqa: E731
     check("buttons: never on / on / paused", [push(None), push({"enabled": True}), push({"enabled": False})],
           [["mgi:open", "mgi:new"], ["mgi:now", "mgi:off"], ["mgi:on", "mgi:new", "mgi:open"]])
+    check("...on, with warehouses added: 📥 for them", [b["callback_data"] for row in si.buttons(sw, ["06"])["inline_keyboard"] for b in row], ["mgi:open", "mgi:now", "mgi:off"])
     empty = {"sent": {"docs": 0, "lines": 0, "last": None}, "held": [], "month": {"docs": 2, "lines": 93}}
     check_true("/mgkirim before ▶️: only new documents, the opening stock first",
                "фақат шундан кейинги" in si.overview(None, shops, None, empty, (None, [], [])) and "⏸ Ўчиқ" in si.overview(None, shops, None, empty, (None, [], [])))
@@ -17648,7 +17655,12 @@ def test_mg_stock_in_1222() -> None:
     check_true("one run at a time, across instances", "pg_try_advisory_xact_lock" in mod)
     check("every reason has its words", sorted(set(re.findall(r'"(shop_move|no_card|not_for_sale|barcode_twice|barcode_other|sku_twice|'
                                                              r'not_a_product|mg_refused|no_price|draft_left)"', mod)) - set(si.HOLDS)), [])
+    grown = {"garmin abay": ("G.A._01", "G.A._02"), "garmin minor": ("05",)}
+    seen = si.overview(sw, grown, None, empty, (None, [], []))
+    check_true("/mgkirim names every warehouse of a shop and the ones still to be filled", "Garmin Abay ← G.A._01, G.A._02; Garmin Minor ← 05" in seen
+               and "йўқ омбор: G.A._02." in seen and "🆕" not in si.overview(sw, shops, None, empty, (None, [], [])))
     schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    check_true("schema: the two warehouses filled on 22.12 are known", "SET warehouses = '{05,G.A._01}' WHERE warehouses IS NULL" in schema)
     check_true("schema: one row per SAP line; no switch row = off", "PRIMARY KEY (kind, doc_entry, line_num)" in
                schema.split("CREATE TABLE IF NOT EXISTS mg_stock_in", 1)[1].split(");", 1)[0] and "mg_stock_switch" in schema)
     check_true("/db: closed (SAP's stock lines)", not {"mg_stock_in", "mg_stock_switch"} & db_viewer.TECHNICAL_TABLES)
@@ -17680,7 +17692,7 @@ def test_mg_gate_1222() -> None:
                "gift": 100_000, "cashback_used": 0, "payments": [{"name": "Uzcard", "amount": 4_000_000}, {"name": "Cash", "amount": 0}],
                "items": [{"kind": "sale", "product_id": "p", "qty": 1, "total": 5_000_000},
                          {"kind": "return", "product_id": "p", "qty": 1, "total": 1_000_000}]}
-    m = sd.Mapping(items_by_barcode={"111": "IT-W"}, item_codes=frozenset({"IT-W"}), warehouses={"abay": "G.A._01"},
+    m = sd.Mapping(items_by_barcode={"111": "IT-W"}, item_codes=frozenset({"IT-W"}), warehouses={"abay": ("G.A._01",)},
                    sap_warehouses=frozenset({"G.A._01"}), card_code="C-WALK", salespeople={})
     docs = [gate.sap_draft(d, receipt) for d in sd.receipt_drafts(receipt, {"p": {"id": "p", "barcode": "111", "name": "Watch"}}, m)]
     check("an exchange = a draft invoice (13) and a draft credit memo (14), each with its own number",
@@ -17688,6 +17700,16 @@ def test_mg_gate_1222() -> None:
     check("a line: item, pieces, what the customer paid, warehouse — nothing about VAT", docs[0]["DocumentLines"],
           [{"ItemCode": "IT-W", "Quantity": 1.0, "PriceAfterVAT": 5_000_000.0, "WarehouseCode": "G.A._01"}])
     check("no tax field in the header either", [k for b in docs for k in b if "vat" in k.lower() or "taxc" in k.lower()], [])
+    check("the setting: several warehouses for a shop (23.12), the first is the main one", sd.parse_warehouses("Abay = G.A._01, G.A._02,06 ; Minor=05;x=;=y"),
+          {"abay": ("G.A._01", "G.A._02", "06"), "minor": ("05",)})
+    own = ("G.A._01", "G.A._02", "06")
+    wide = sd.Mapping(items_by_barcode={}, item_codes=frozenset(), warehouses={"abay": own}, sap_warehouses=frozenset(own), card_code="C", salespeople={},
+                      stock={("SCALE", "G.A._02"): 5, ("BOTH", "G.A._01"): 1, ("BOTH", "06"): 3, ("FEW", "06"): 1})
+    check("goods leave the warehouse SAP has them in: the shop's first with enough, else where most of it is, else the main one",
+          [sd._warehouse(c, q, own, wide) for c, q in (("SCALE", 1), ("BOTH", 1), ("BOTH", 2), ("FEW", 2), ("NONE", 1))], ["G.A._02", "G.A._01", "06", "06", "G.A._01"])
+    check("a shop whose main warehouse SAP doesn't know is blocked; an unknown extra one is only never used",
+          [sd._common_blocks(sd.Mapping({}, frozenset(), {"abay": own}, frozenset(w), "C", {}), "Abay") for w in (own[1:], own[:2])],
+          [((), {"no_warehouse": ["Abay"]}), (own[:2], {})])
     check("Remarks for accounting: how it was paid, credit, gift card; the buyer's name stays in MG", docs[0]["Comments"],
           "MG чек №7 · Abay · тўлов: Uzcard 4 000 000 · қарзга · совға карта 100 000 · MG'да харидор номи бор")
     check_true("...never longer than SAP takes", len(gate.remarks({**receipt, "payments": [{"name": "x" * 90, "amount": 1}] * 9}, "a")) <= 254)
@@ -17900,7 +17922,7 @@ def test_mg_gate_returns_1222() -> None:
     from integrations.mg_shop import sap_drafts as sd
 
     root = Path(__file__).resolve().parents[1]
-    m = sd.Mapping(items_by_barcode={"1": "IT-W", "2": "IT-S"}, item_codes=frozenset({"IT-W", "IT-S"}), warehouses={"abay": "G.A._01"},
+    m = sd.Mapping(items_by_barcode={"1": "IT-W", "2": "IT-S"}, item_codes=frozenset({"IT-W", "IT-S"}), warehouses={"abay": ("G.A._01",)},
                    sap_warehouses=frozenset({"G.A._01"}), card_code="C-WALK", salespeople={})
     products = {"w": {"id": "w", "barcode": "1", "name": "Watch"}, "s": {"id": "s", "barcode": "2", "name": "Scale"}}
 
@@ -17942,6 +17964,10 @@ def test_mg_gate_returns_1222() -> None:
     src, schema = (root / "integrations" / "mg_shop" / "gate.py").read_text(encoding="utf-8"), (root / "database" / "schema.sql").read_text(encoding="utf-8")
     states = set(re.findall(r"'(\w+)'", re.search(r"ADD CONSTRAINT mg_gate_state_check\s+CHECK \(state IN \(([^)]*)\)", schema)[1]))
     check("every state in the schema is one the gate uses", states, {"held", "waiting", "sending", "landed", "failed", "linked", "void"})
+    sold = {"sent": [{"ItemCode": "A", "WarehouseCode": "G.A._02"}, {"ItemCode": "B"}], "body": {"DocumentLines": [{"ItemCode": "A", "WarehouseCode": "x"}]}}
+    check("goods kept or brought back stay with the warehouse they were sold from (23.12)",
+          (gate._same_warehouse([{"ItemCode": "A", "Quantity": 1, "WarehouseCode": "G.A._01"}, {"ItemCode": "B", "WarehouseCode": "G.A._01"}], sold), src.count("_same_warehouse(")),
+          ([{"ItemCode": "A", "Quantity": 1, "WarehouseCode": "G.A._02"}, {"ItemCode": "B", "WarehouseCode": "G.A._01"}], 3))
     check_true("another month than the sale's: a credit memo (that month's tax may be reported)", ":%Y-%m}\" == f\"{d.day:%Y-%m}\"" in src)
     check_true("a change goes only to a program that can do it", "NOT (take_out OR version > 1)" in src and "program >= PROGRAM" in src)
 
@@ -18048,20 +18074,37 @@ def test_mg_opening_1222() -> None:
                                     card("F", "6"), card("G", "7"))}
     abay = op.Prices({"1": 10, "2": 20, "6": 60, "4": 1, "5": 1}, {}, {"b:6", "b:7"})
     minor = op.Prices({"1": 11}, {}, set())
-    plan = op.make_plan({"W1": {"A": 1, "B": 2, "D": 1, "E": 1, "X": 1, "C": 0}, "W2": {"A": 3, "B": 1}}, cards, {"W1": abay, "W2": minor}, {"X": "Unknown"})
-    check("priced everywhere it lies → on sale; no price in one shop → inactive", (
+    prices, both = {"abay": abay, "minor": minor}, {"abay": ("W1", "W3"), "minor": ("W2",)}
+    plan = op.make_plan({"W1": {"A": 1, "B": 2, "D": 1, "E": 1, "X": 1, "C": 0}, "W2": {"A": 3, "B": 1}, "W3": {"A": 4}}, cards, prices, both, {"X": "Unknown"})
+    check("priced everywhere it lies → on sale; no price in one shop → inactive; a shop's second warehouse: one card", (
         [(w, [(r["sku"], r["retail"]) for r in rows]) for w, rows in sorted(plan.rows.items())], [c["code"] for c in plan.unpriced]),
-        ([("W1", [("A", 10), ("F", 60)]), ("W2", [("A", 11)])], ["B"]))
-    check("quantities as SAP has them", {w: dict(v) for w, v in plan.stock.items()}, {"W1": {"A": 1, "B": 2}, "W2": {"A": 3, "B": 1}})
+        ([("abay", [("A", 10), ("F", 60)]), ("minor", [("A", 11)])], ["B"]))
+    check("quantities as SAP has them, warehouse by warehouse", {w: dict(v) for w, v in plan.stock.items()},
+          {"W1": {"A": 1, "B": 2}, "W2": {"A": 3, "B": 1}, "W3": {"A": 4}})
     check("on BILLZ's shelf, 0 in SAP: a card without stock (only with a price)", plan.empty_cards, 1)
     check("left out, with the reason", dict(plan.left), {"barcode_twice": ["D"], "not_for_sale": ["E"], "no_card": ["Unknown"]})
 
+    have = si.Catalog([{"id": "1", "name": "A in MG", "sku": "A", "barcode": "1", "retail": 99, "archived": 0}, {"id": "2", "name": "B in MG", "sku": "B", "barcode": "x2", "retail": 0, "archived": 0},
+                       {"id": "7", "name": "G", "sku": "G", "barcode": "7", "retail": 0, "archived": 1}, {"id": "8", "name": "H", "sku": "H", "barcode": "8", "retail": 0, "archived": 0}])
+    more = {**cards, **{c["code"]: c for c in (card("H", "8"), card("N", "9"), card("M", "10"))}}
+    abay = op.Prices({"1": 10, "2": 20, "9": 90, "5": 1}, {}, {"b:6"})
+    grow = op.added_plan({"W3": {"A": 1, "B": 2, "N": 1, "E": 1, "X": 1, "C": 0}, "W4": {"A": 2, "G": 1, "H": 1, "M": 1}}, more, {"abay": abay, "minor": op.Prices({"9": 95, "1": 11}, {}, set())},
+                         {"abay": ("W3", "W4")}, {"abay": have}, {"X": "Unknown"})
+    check("a warehouse added to a shop that sells (23.12): MG's price stays; none here → BILLZ's, on MG's own card; new to MG → a card, each shop's price",
+          {x: [(r["name"], r["barcode"], r["retail"]) for r in rows] for x, rows in grow.rows.items()}, {"abay": [("B in MG", "x2", 20), ("N", "9", 90)], "minor": [("N", "9", 95)]})
+    check("...no price anywhere: inactive; on sale without a price here, not for sale, no SAP card: left out and named; BILLZ's empty shelf adds nothing",
+          ([c["code"] for c in grow.unpriced], dict(grow.left), grow.empty_cards), (["M"], {"not_for_sale": ["E"], "no_card": ["Unknown"], "no_price": ["H"]}, 0))
+    check("...pieces by warehouse", {w: dict(v) for w, v in grow.stock.items()}, {"W3": {"A": 1, "B": 2, "N": 1}, "W4": {"A": 2, "G": 1, "M": 1}})
+    names_ = {"W3": "Garmin Tanita", "06": "Faulty Product Garmin"}
+    asked = op.ask_added(["W3", "06"], {"abay": ("G.A._01", "W3", "06")}, names_, {"W3": 15, "06": 16})
+    check_true("...asked first: which warehouse, how many kinds, that faulty goods would sell as good ones; no pieces or prices",
+               all(x in asked for x in ("Abay ← <b>W3</b> (Garmin Tanita): 15 хил", "❗️ 06: ", "нуқсонли")) and "❗️" not in op.ask_added(["W3"], {"abay": ("W3",)}, names_, {}))
     src = (root / "integrations" / "mg_shop" / "opening.py").read_text(encoding="utf-8")
     check_true("the stock and its baseline are one transaction", "ISOLATION LEVEL REPEATABLE READ" in src.split("async def _snapshot", 1)[1].split("async def ", 1)[0])
     check("every refusal has its words", sorted(set(re.findall(r'(?:Result\(|refused = |return )"([a-z_]+)"', src)) - set(op.REFUSED) - set(si.STOPS)), [])
-    res = op.Result(shops=[("Abay", 3)], plan=plan)
+    res = op.Result(shops=[("Abay ← W3", 3)], plans=[plan], first=True)
     check_true("the report: kinds and names, no pieces or prices; count before selling", "3 хил товар" in op.report(res) and "Inventarizatsiya" in op.report(res)
-               and not re.search(r"\d+ (дона|сўм)", op.report(res)))
+               and not re.search(r"\d+ (дона|сўм)", op.report(res)) and "Inventarizatsiya" not in op.report(op.Result(shops=[("Abay ← W3", 3)])))
     admin = (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
     check_true("asked first, then in the background", 'target == "open"' in admin and 'target == "open2"' in admin and "_load_mg_opening" in admin)
 

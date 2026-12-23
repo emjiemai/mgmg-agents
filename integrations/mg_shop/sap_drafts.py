@@ -58,11 +58,12 @@ class Mapping:
     """What a draft needs from SAP (mgmg-db's latest push) and from the settings."""
     items_by_barcode: dict[str, str]   # CodeBars → ItemCode (only barcodes on exactly one sellable item)
     item_codes: frozenset[str]         # sellable, not frozen ItemCodes
-    warehouses: dict[str, str]         # MG shop name (lower case) → WhsCode
+    warehouses: dict[str, tuple[str, ...]]  # MG shop name (lower case) → its WhsCodes, the main one first
     sap_warehouses: frozenset[str]     # active WhsCodes in SAP
     card_code: str                     # SAP customer for walk-in buyers
     salespeople: dict[str, int]        # normalised SlpName → SlpCode
     mode: str = "receipt"
+    stock: dict[tuple[str, str], float] = field(default_factory=dict)  # (ItemCode, WhsCode) → pieces, for shops with several warehouses
 
 
 @dataclass
@@ -85,15 +86,20 @@ class Draft:
         return "blocked" if self.blocks else "ready"
 
 
-def parse_warehouses(text: str) -> dict[str, str]:
-    """``"Garmin Abay=G.A._01; Garmin Minor = 05"`` → {"garmin abay": "G.A._01", "garmin minor": "05"}."""
+def parse_warehouses(text: str) -> dict[str, tuple[str, ...]]:
+    """``"Abay=G.A._01, G.A._02; Minor = 05"`` → {"abay": ("G.A._01", "G.A._02"), "minor": ("05",)}. The first is the shop's main one."""
     out = {}
     for part in (text or "").split(";"):
         if "=" in part:
-            name, code = part.split("=", 1)
-            if name.strip() and code.strip():
-                out[name.strip().lower()] = code.strip()
+            name, codes = part.split("=", 1)
+            whs = tuple(dict.fromkeys(c.strip() for c in codes.split(",") if c.strip()))
+            if name.strip() and whs:
+                out[name.strip().lower()] = whs
     return out
+
+
+def all_warehouses(shops: dict[str, tuple[str, ...]]) -> list[str]:
+    return sorted({w for whs in shops.values() for w in whs})
 
 
 def norm_name(name: str) -> str:
@@ -120,7 +126,13 @@ def item_code(product: dict[str, Any] | None, m: Mapping) -> str | None:
 PRICE_FIELD = "PriceAfterVAT"
 
 
-def _lines(items: Iterable[dict[str, Any]], products: dict[str, dict[str, Any]], whs: str | None, m: Mapping,
+def _warehouse(code: str, qty: float, whs: tuple[str, ...], m: Mapping) -> str:
+    """The warehouse the goods leave: the shop's first one where SAP has enough of the item, else where it has the most, else the main one."""
+    have = [m.stock.get((code, w), 0) for w in whs]
+    return next((w for w, n in zip(whs, have) if n >= qty), whs[have.index(max(have))])
+
+
+def _lines(items: Iterable[dict[str, Any]], products: dict[str, dict[str, Any]], whs: tuple[str, ...], m: Mapping,
            blocks: dict[str, list[str]]) -> list[dict[str, Any]]:
     """MG lines of one kind → SAP DocumentLines, one per item (quantities and totals added up)."""
     qty: dict[str, float] = defaultdict(float)
@@ -143,7 +155,7 @@ def _lines(items: Iterable[dict[str, Any]], products: dict[str, dict[str, Any]],
             continue
         line = {"ItemCode": code, "Quantity": q, PRICE_FIELD: round(total[code] / q, 2)}
         if whs:
-            line["WarehouseCode"] = whs
+            line["WarehouseCode"] = _warehouse(code, q, whs, m)
         out.append(line)
     return out
 
@@ -156,15 +168,15 @@ def _header(m: Mapping, day: date, ref: str, comment: str, slp: int | None) -> d
     return head
 
 
-def _common_blocks(m: Mapping, shop: str) -> tuple[str | None, dict[str, list[str]]]:
+def _common_blocks(m: Mapping, shop: str) -> tuple[tuple[str, ...], dict[str, list[str]]]:
     blocks: dict[str, list[str]] = {}
     if not m.card_code:
         blocks["no_customer"] = []
-    whs = m.warehouses.get(shop.strip().lower())
-    if not whs or whs not in m.sap_warehouses:
+    whs = m.warehouses.get(shop.strip().lower(), ())
+    if not whs or whs[0] not in m.sap_warehouses:
         blocks["no_warehouse"] = [shop]
-        whs = None
-    return whs, blocks
+        whs = ()
+    return tuple(w for w in whs if w in m.sap_warehouses), blocks
 
 
 def _asks(receipt: dict[str, Any], m: Mapping) -> tuple[Counter, int | None]:
@@ -236,7 +248,7 @@ def daily_drafts(receipts: list[dict[str, Any]], products: dict[str, dict[str, A
             kind_asks = Counter(asks)
             if kind == "credit_note":
                 kind_asks["return"] += len(numbers)
-            ref = f"MG-{day:%Y%m%d}-{whs or 'X'}{suffix}"
+            ref = f"MG-{day:%Y%m%d}-{whs[0] if whs else 'X'}{suffix}"
             payload = _header(m, day, ref, f"MG {day:%d.%m.%Y} · {shop} · {len(numbers)} та чек", None)
             payload["DocumentLines"] = lines
             out.append(Draft(f"d:{day.isoformat()}:{shop.lower()}:{kind}", kind, day, shop, numbers, payload, blocks,
@@ -316,9 +328,14 @@ async def load_mapping() -> Mapping:
         if r["name"] and str(r["code"] or "").lstrip("-").isdigit() and int(r["code"]) >= 0:
             slp[norm_name(r["name"])] = int(r["code"])
     mode = settings.mg_sap_mode.strip().lower()
+    shops = parse_warehouses(settings.mg_sap_warehouses)
+    several = sorted({w for own in shops.values() if len(own) > 1 for w in own})
+    stock = {(r["item"], r["whs"]): r["qty"] or 0 for r in await fetch_all(
+        "SELECT raw->>'ItemCode' item, raw->>'WhsCode' whs, (raw->>'OnHand')::float qty FROM v_sap_gateway_latest "
+        "WHERE tool = 'stock_items' AND raw->>'WhsCode' = ANY(%s)", (several,))} if several else {}
     return Mapping(
         items_by_barcode={b: next(iter(c)) for b, c in by_barcode.items() if len(c) == 1},
-        item_codes=frozenset(codes), warehouses=parse_warehouses(settings.mg_sap_warehouses),
+        item_codes=frozenset(codes), warehouses=shops, stock=stock,
         sap_warehouses=frozenset(whs), card_code=settings.mg_sap_card_code.strip(), salespeople=slp,
         mode=mode if mode in MODES else "receipt")
 

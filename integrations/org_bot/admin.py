@@ -1378,11 +1378,11 @@ async def _load_mg_opening(by: str, run_id: uuid.UUID) -> None:
 async def _set_mg_stock_in(target: str, query_id: str, decided_by: str, callback: dict[str, Any], run_id: uuid.UUID) -> str:
     from integrations.mg_shop import stock_in
 
-    if target == "open":  # the opening stock: asked first (mg_shop/opening.py, 2026-12-22)
+    if target == "open":  # the opening stock, also of a warehouse added later: asked first (mg_shop/opening.py, 2026-12-22)
         from integrations.mg_shop import opening
 
         await _answer(query_id, "")
-        await _edit(callback, opening.ASK, opening.ask_buttons(), run_id)
+        await _edit(callback, await opening.question(), opening.ask_buttons(), run_id)
         return "mg_opening_asked"
     if target == "open2":
         import asyncio
