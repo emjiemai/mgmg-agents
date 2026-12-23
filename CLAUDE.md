@@ -72,8 +72,8 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   in once the invoice is real (accounts in `finish.ACCOUNTS` / `CASH`, must equal MG's; Humo 57202 filled in, MG has none); 🧾 a sale free of serial and batch items becomes real by itself
   (13 of 60; the rest stay drafts). One at a time, first one waits for ✅, trial payment draft, read back, `wrong` = all off. Never switch them on yourself.
   **Batch + serial numbers (23.12, the owner: «we need to automate it too»; 📦 / 🔢 switched on by the owner 16:51):** office program 5 takes the shop's oldest batch / the serial number the seller
-  scanned into MG's note, only if SAP has exactly it in that shop; else a draft, never a guess; proved by what left the stock. Batches proved by `--try-numbers`
-  on the real SAP; serial numbers wait for program 5's READY (SAP leaves their status empty; the same number sent twice adds up). Any change here: run the whole story again against a pretend SAP, every sale made real is a tax event.
+  scanned into MG's note, only if SAP has exactly it in that shop; else a draft, never a guess; proved by what left the stock. `--try-numbers` READY for both on the
+  real SAP, 23.12 (their status is empty there; a number sent twice is kept twice); the first real sale of each waits for the owner's ✅. Any change here: run the whole story again against a pretend SAP, every sale made real is a tax event.
   `/mgsap` = the older counts-only preview. **MG has its own SAP sender** (a friend's commit
   3419f8c, off by default, unchanged in `bc8131f`): only ONE route may post; its review is in spec 42. Gateway tool `get_accounts` (OACT,
   no balances) checks the accounts MG is set up with.

@@ -136,7 +136,7 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
-- 2026-12-23 (6): MG → SAP gate — office program 5: serial numbers have no status in SAP (program 4 took that for «not for sale»); 📦 / 🔢 switched on by the owner; waits for the new file + `--try-numbers` READY (spec 42).
+- 2026-12-23 (6): MG → SAP gate — office program 5: serial numbers have no status in SAP (program 4 took that for «not for sale»); 📦 / 🔢 switched on by the owner; program 5 runs, `--try-numbers` READY; waits for the first real cable and watch (spec 42).
 - 2026-12-23 (5): MG → SAP gate — batch numbers (oldest first) and scanned serial numbers built (`finish.py`, office program 4), switches 📦 / 🔢 off; waits for the new program + `--try-numbers` in the office and accounting's yes (spec 42).
 - 2026-12-23 (4): MG — several SAP warehouses for one shop (spec 42; the owner: G.A._02 Tanita, 10, 06 too): MG_SAP_WAREHOUSES takes a list, /mgkirim 📥 adds their stock once, a sale names the warehouse SAP has the item in. Waits for the setting in Render + 📥.
 - 2026-12-23 (3): MG → SAP gate — real invoices and payments built (`finish.py`), both switches off; `--try-payment` RIGHT twice on the real SAP, program 3 runs in the office; accounting said yes, on since 23.12: 💵 12:01, 🧾 12:38 (both ✅ pressed by the owner after the first one, MG-7 at 13:01; MG-8 at 13:06 with two payments).

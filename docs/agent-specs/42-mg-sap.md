@@ -195,8 +195,8 @@ or a draft. Program 3 in the office keeps working with this server; its numbered
 **On the real SAP, 23.12 (`--try-numbers`, program 4):** `user4` is no superuser and may still make and run both searches; a batch number put on a trial draft was
 taken and shown; sent a second time SAP **adds it up** (so the program never sends to a draft that shows a number). Serial numbers: all 26 seen have **no
 status** (SAP's manual: 0 available, 1 unavailable, 2 allocated, no default); program 4 took empty for «not for sale», so every watch would have stayed a
-draft. Program 5 takes empty or 0, never 1 / 2 / reserved. Its trial also compares the draft before and after. **Serial numbers are proved only when
-program 5's trial says READY.**
+draft. Program 5 takes empty or 0, never 1 / 2 / reserved. Its trial also compares the draft before and after. **Program 5's trial, 23.12 about 17:05: READY.** All
+26 may be sold; a serial number put on a trial draft was taken and shown, the draft stayed the same; sent a second time SAP keeps it twice.
 
 **How to start.** (1) New `mg-sales-gate.mjs` on the office computer, `--try-numbers` says READY; (2) accounting agrees to two things: always the oldest batch; a scanned number that
 matches SAP's makes the invoice real; (3) 📦, one cable, accounting looks, ✅; (4) 🔢 the same way.
