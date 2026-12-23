@@ -131,7 +131,10 @@ nobody heard of); after the repairs, about 1 300 sales: no draft, invoice or pay
 evenly (3 for 1000 = 999.99) is left to a person. **On the real SAP,
 23.12, about 11:20:** `--try-payment` said RIGHT for the transfer (57221) and the cash (50210), both drafts deleted: a new payment's sums are given in so'm.
 The office runs program 3 since then. **First real one, 23.12 13:01:** MG-7 (one item without numbers, Minor, cash) became a real invoice with its payment
-on 50220, 22 seconds after the sale; read back, account, sum and «paid» as sent. Accounting's look and the two ✅ are still to come.
+on 50220, 22 seconds after the sale; read back, account, sum and «paid» as sent. The owner pressed both ✅ after it, and MG-8 (Abay, two kinds of
+cash) went in at 13:06 with two payments, 50210 and 50211: the first split payment. No brake any more: every sale free of numbers is real at once.
+**Stock check, 23.12 (products in stock, dummies included):** Abay BILLZ 342, SAP 351; Minor BILLZ 346, SAP 279. MG was filled from SAP, so Minor shows fewer
+products than the shop knows from BILLZ: 121 there are only in BILLZ, 58 only in SAP. To be counted on the shelf; MG's 507 cards are one list for both shops.
 
 **How to start.** (1) New `mg-sales-gate.mjs` on the office computer, done; (2) `--try-payment` says RIGHT twice, done; (3) accounting agrees: yes on 23.12, as the owner passed it on;
 (4) 💵 first, pressed by the owner on 23.12 at 12:01: accounting adds one invoice, looks at the payment, ✅; (5) 🧾 the same way.
