@@ -79,7 +79,8 @@ back (MG keeps only the difference on an exchange). The replaced sale's remarks 
   two windows, lost answers), at the end goods and money right receipt by receipt, no number twice. That SAP's Service Layer deletes a
   draft (`DELETE Drafts(n)` → 204) is from SAP's API reference and **worked on the real server on 23.12 10:21** (MG-2 returned, draft 546 gone in 9 seconds); if it
   ever refuses, the old draft stays, the admin gets SAP's words and what to do.
-* **To ask accounting:** how they want a return of an invoice they have already added: our draft credit memo, or cancelling by hand.
+* **Settled (Murod, 23.12):** a sale that is real in SAP is never removed; the only way back is a return. So as built: the return in MG makes our
+  draft credit memo, accounting adds it. Nothing here cancels or deletes a real document.
 
 ### Real invoices and payments (23.12, `integrations/mg_shop/finish.py`; built, both switches off)
 
@@ -131,8 +132,8 @@ evenly (3 for 1000 = 999.99) is left to a person. **On the real SAP,
 23.12, about 11:20:** `--try-payment` said RIGHT for the transfer (57221) and the cash (50210), both drafts deleted: a new payment's sums are given in so'm.
 The office runs program 3 since then. **Not proved yet:** the first real payment and the first real invoice.
 
-**How to start.** (1) New `mg-sales-gate.mjs` on the office computer, done; (2) `--try-payment` says RIGHT twice, done; (3) accounting agrees, best in writing;
-(4) 💵 first: accounting adds one invoice, looks at the payment, ✅; (5) 🧾 the same way.
+**How to start.** (1) New `mg-sales-gate.mjs` on the office computer, done; (2) `--try-payment` says RIGHT twice, done; (3) accounting agrees: yes on 23.12, as the owner passed it on;
+(4) 💵 first, pressed by the owner on 23.12 at 12:01: accounting adds one invoice, looks at the payment, ✅; (5) 🧾 the same way.
 
 * **MG `751cb04` (23.12)** gives each payment its SAP account; «Cancel the sale» makes a full return receipt, so it goes the way above.
 * **Paid by bank transfer** (`sap_by_hand`): not sent at all, accounting enters it; the same for what comes back from it.
