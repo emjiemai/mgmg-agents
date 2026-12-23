@@ -1337,18 +1337,24 @@ async def _show_mg_gate(run_id: uuid.UUID) -> str:
 
 
 async def _set_mg_gate(target: str, query_id: str, decided_by: str, callback: dict[str, Any], run_id: uuid.UUID) -> str:
-    from integrations.mg_shop import gate
+    from integrations.mg_shop import finish, gate
 
+    if target in finish.ASK:  # real invoices / payments: each has its own question
+        await _answer(query_id, "")
+        await _edit(callback, finish.ASK[target], finish.ask_buttons(target, gate.SWITCH_PREFIX), run_id)
+        return f"mg_gate_{target}"
     if target == "ask":
         await _answer(query_id, "")
         await _edit(callback, gate.ASK, gate.ask_buttons(), run_id)
         return "mg_gate_asked"
-    if target in ("new", "on", "off", "retry"):
-        refused = await gate.set_switch(target, decided_by, run_id)
-        await _answer(query_id, refused or {"off": "⏸ Тўхтатилди", "retry": "🔁 Навбатга қайтди"}.get(target, "▶️ Ёқилди"))
+    if target in ("new", "on", "off", "retry", *finish.TARGETS):
+        refused = await (finish if target in finish.TARGETS else gate).set_switch(target, decided_by, run_id)
+        await _answer(query_id, refused or {"off": "⏸ Тўхтатилди", "retry": "🔁 Навбатга қайтди", "nopay": "⏸ Тўхтатилди", "noreal": "⏸ Тўхтатилди",
+                                            "okpay": "✅ Давом этади", "okreal": "✅ Давом этади"}.get(target, "▶️ Ёқилди"))
         if refused:  # on the screen, not only in the pop-up
             text, keyboard = await gate.screen()
-            await _edit(callback, gate.NOT_ON + text, keyboard, run_id)
+            why = f"❗️ {refused}\n\n" if target in finish.TARGETS else gate.NOT_ON
+            await _edit(callback, why + text, keyboard, run_id)
             return "mg_gate_refused"
     elif target == "show":
         await _answer(query_id, "")

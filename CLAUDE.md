@@ -61,14 +61,16 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
 - **MG → SAP B1 sales gate** (2026-12-22, `integrations/mg_shop/gate.py` + `scripts/mg-setup/mg-sales-gate.mjs`, spec 42): MG = our own shop
   system (repo emjiemai/mg, «our own Billz»). The owner: «just build gate that enters sales to MG and it lands to SAP» → every new MG
   receipt lands in SAP as a document **draft** (`Drafts`: A/R invoice); accounting presses Add — every real SAP
-  sales document is a tax event. **Never from us:** a real document, a payment, a product, anything about VAT («it is not our work, they
+  sales document is a tax event. **Never from us:** a product, anything about VAT; a real document or payment only as below («it is not our work, they
   will do it in SAP manually»). On since 22.12 19:17 (Admin Bot `/mgsotuv`); follows changes (the office program asks every 20 s, only a new
   receipt acts); Render can't reach SAP, so the program runs on the office computer and types nothing twice (`NumAtCard` `MG-<№>`).
   **Returns / swaps / lower price (22.12):** a new MG receipt names the old one → sale still a draft: the program deletes its own untouched
   draft and puts in what the customer kept; added or another month: a draft credit memo; touched by a person: left alone, admin told.
-  A changed `mg-sales-gate.mjs` must be copied to the office computer by hand (it sends `program: 2`; raise it with the protocol).
-  **23.12:** a draft in (22.12 20:44) and out after a return (23.12 10:21) proved on the real SAP; small items are **batch** items in SAP (MG has no batches). Bank transfer receipts (`sap_by_hand`) are never sent. The owner chose: sales
-  without serial-number items → a real invoice + payment (MG's `sap_account`: 50210 …) by itself, the rest drafts; not built yet, waits for `mg-sap-look.mjs`.
+  A changed `mg-sales-gate.mjs` must be copied to the office computer by hand (it sends `program: 3`; raise it with the protocol).
+  **23.12:** a draft in (22.12 20:44) and out after a return (23.12 10:21) proved on the real SAP; small items are **batch** items in SAP (MG has no batches). Bank transfer receipts (`sap_by_hand`) are never sent. 
+  **Real invoices + payments (23.12, `finish.py`, both switches OFF until the owner presses them on `/mgsotuv`, after accounting agrees):** 💵 the payment goes
+  in once the invoice is real (accounts in `finish.ACCOUNTS` / `CASH`, must equal MG's; Humo 57202 filled in, MG has none); 🧾 a sale free of serial and batch items becomes real by itself
+  (13 of 60; the rest stay drafts). One at a time, first one waits for ✅, trial payment draft, read back, `wrong` = both off. Never switch them on yourself.
   `/mgsap` = the older counts-only preview. **MG has its own SAP sender** (a friend's commit
   3419f8c, off by default, unchanged in `bc8131f`): only ONE route may post; its review is in spec 42. Gateway tool `get_accounts` (OACT,
   no balances) checks the accounts MG is set up with.

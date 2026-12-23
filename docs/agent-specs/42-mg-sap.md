@@ -81,24 +81,60 @@ back (MG keeps only the difference on an exchange). The replaced sale's remarks 
   ever refuses, the old draft stays, the admin gets SAP's words and what to do.
 * **To ask accounting:** how they want a return of an invoice they have already added: our draft credit memo, or cancelling by hand.
 
-### Real documents and payments (23.12, being prepared, not built)
+### Real invoices and payments (23.12, `integrations/mg_shop/finish.py`; built, both switches off)
 
-The owner: «it landed to drafts so now it needs to work for real … 50210 and etc». Their choice of three: **a sale without serial-number
-items becomes a real A/R invoice with its payment by itself; the rest stay drafts** until a person picks the serial number. To be off
-until switched on, after accounting agrees.
+The owner: «it landed to drafts so now it needs to work for real … 50210 and etc», then «be careful, it is very risky, double or triple
+check». Two switches on `/mgsotuv`, each with its own question, each only for receipts made after it is pressed:
 
-* **MG `751cb04` (23.12)** gives each payment its SAP account (`sap_account` in `GET /api/sales/:id`: Abay cash 50210, Minor 50220, cards as in
-  the table below; Humo has none yet, 57202 in SAP). «Cancel the sale» in MG makes a full return receipt, so it goes the way above.
-* **The shop's last 57 invoices** (G.A._01, 05 since 20.11): 12 % VAT on every line, 40 hold an item with serial-number cards, 52 have one
-  payment of the same customer, day and sum. Payments: UZS, cash on 50210 / 50211 / 50220 / 50221 either as cash or as transfer, cards as transfer.
-* **How SAP keeps their payments** (looked at 23.12, SAP 10.0 `1000340`): one invoice per payment; `DocCurrency` UZS; read back, `CashSum` /
-  `TransferSum` / `SumApplied` are in the company's USD, `CashSumFC` and `PaymentInvoices.AppliedFC` in so'm; the invoice's `PaidToDateFC` =
-  `DocTotalFc` when paid. In which currency a *new* payment's sums must be written is still not proven: to be tried with a payment draft
-  (`PaymentDrafts`), read back and deleted, before any real one. Every payment has the company's own field `U_type` filled.
-* **Batch numbers, found the same day:** the test cable is a **batch** item (`ManageBatchNumbers` tYES), and MG knows no batches either. So
-  «without serial numbers» is not enough: SAP wants a batch on such a line. `scripts/mg-setup/mg-sap-look.mjs` (reads only, no sums) counts
-  how many of the shop's invoices are free of both, how many items have only one batch, and how colleagues choose. Decide after that.
-* **Paid by bank transfer** (`sap_by_hand`, live 23.12): not sent at all, accounting enters it; the same for what comes back from it.
+* 💵 **Payments:** once the invoice is real in SAP (accounting picked the number and pressed Add; looked for every 10 minutes at first, up to
+  every 2 hours later, 45 days), the program enters the customer's payment, one for each SAP account. Accounting stops typing these. If a
+  person was faster, nothing is added.
+* 🧾 **Invoices:** a sale whose items need no serial and no batch number becomes a real A/R invoice by itself
+  (`DraftsService_SaveDraftToDocument`). The owner's choice. **Of the shops' last 60 invoices (05–22.12) 13 were such**, 40 held a serial
+  number item, 7 a batch item (nearly all with several batches). MG has neither number, so those stay drafts for a person.
+
+**What goes, what doesn't.** Only a plain sale: nothing came back, no credit, gift card or cashback, the money adds up to the goods. The
+account MG sends with each payment (`sap_account`) must be the one in `finish.ACCOUNTS` / `CASH` — cash Abay 50210, «999» 50211, Minor 50220,
+50221 (Shaxzod, 23.12), Uzcard 57221, Visa 57223, Mastercard 57204, Unionpay 57209, Click 57225, Payme 57206, Paynet 57208, Uzum pay 57227 — so a
+slip in MG's Settings can't put money into a wrong account. **Humo has no account in MG**: the owner named 57202 (23.12), so
+an empty one is filled in here, for Humo only; for any other the sale is left to accounting and the admin is told. Bank transfer receipts never get this far. A changed account: change it in MG and in `finish.py`.
+
+**The brakes.**
+1. One sale at a time, also with two office windows; the program writes nothing for a job older than 5 minutes, a job is offered again after 20.
+   **Drafts too (found 23.12 by a random shop day, possible since 22.12):** a window that stood still between its look and its typing could put in
+   a second draft of a sale another window had been given after 10 minutes, and accounting could have added both. Now the same 5 minutes hold,
+   and after every draft SAP is looked at again: if the receipt is there twice, the later draft, our own of a second ago, goes out; if SAP
+   doesn't let it out, the admin is told which numbers. **Run only one window all the same.**
+2. After each switch-on **one** is done, then it waits for a person: ✅ on `/mgsotuv` once accounting has looked at it in SAP. A refused first one waits too.
+3. The program refuses every real document and payment (`allowed`) except for the one sale and the one thing the server named just now.
+4. Before an invoice: the draft is untouched, its total equals what was paid to the tiyin, the company's own fields (`U_typeDel`, `U_typeSel`,
+   `U_typepay`, filled on all 60) are filled, every item is free of serial and batch numbers. Otherwise it stays a draft.
+5. Before a payment: the first of each kind (cash, transfer) in a run is made as a **payment draft**, read, found by its mark, deleted. SAP
+   must show it as the colleagues' payments: the sum in dollars, `CashSumFC` / `AppliedFC` in so'm. This is what settles the one thing
+   SAP's documentation leaves open (in which currency the sums are given).
+6. Never twice: `Remarks` = `MG-12 P1` is searched before every payment and after every answer, lost ones too; the invoice's `PaidToDateFC` must
+   be exactly what our own payments make.
+7. Everything real is read back. The first thing that is not as sent (`wrong`) turns **both** switches off and the admin is told.
+8. ⏸ on the gate, or starting it anew, turns both off; they never come back by themselves. Nothing while MG's own SAP sending is on.
+
+VAT is SAP's own (the item card); on the 69 lines looked at it was always the card's group. Nothing is set or judged here.
+
+**Goods that come back:** before the invoice is real, as above, and the payment of what is left is accounting's. After it: the invoice and its
+payment stay, a **draft** credit memo follows, the money given back is accounting's. Back in the very seconds the payment is going in: a part of it
+may be in SAP, so the admin is told to have accounting look at that invoice.
+
+**Tested 23.12** with the real server code and the real office program against a pretend SAP: 60 cases (each request lost before / after /
+error / expired session; refusals; sums taken as dollars; a payment kept on another account; a return in the very middle; two windows typing
+one sale at once) and random shop days with two windows, more than 2 000 sales. They found the two faults above (a second draft, a half payment
+nobody heard of); after the repairs, about 1 300 sales: no draft, invoice or payment twice, none on a wrong account or of another sum. A sale whose price per piece doesn't divide
+evenly (3 for 1000 = 999.99) is left to a person. **Not proved yet on the real SAP:** a payment draft (`--try-payment`), then the first real one.
+
+**How to start.** (1) New `mg-sales-gate.mjs` on the office computer; (2) `--try-payment` says RIGHT twice; (3) accounting agrees, best in writing;
+(4) 💵 first: accounting adds one invoice, looks at the payment, ✅; (5) 🧾 the same way.
+
+* **MG `751cb04` (23.12)** gives each payment its SAP account; «Cancel the sale» makes a full return receipt, so it goes the way above.
+* **Paid by bank transfer** (`sap_by_hand`): not sent at all, accounting enters it; the same for what comes back from it.
+* `scripts/mg-setup/mg-sap-look.mjs` (reads only, no sums) is where the counts above come from.
 
 Open: when a draft is added, the Billz → SAP check (spec 17) sees an invoice with no Billz cheque; the gateway doesn't send `NumAtCard`, so
 it can't tell MG's invoices apart yet. A record of which drafts accounting added isn't kept.
@@ -288,7 +324,7 @@ collection), 51210 Гармин ҳисоб рақами (the bank account, most 
 Because every one of these is a UZS account and SAP's local currency is USD, a payment MG posts must say
 `DocCurrency: "UZS"` — MG's sender sets no currency today (review above, point 1).
 
-## What posting would need (not built)
+## What posting would need (written 21.12; built 22–23.12 as above)
 
 * SAP B1 **Service Layer** (on the SAP server in the office network, usually `https://<server>:50000/b1s/v1`) and a
   SAP user with rights to add those documents only — the gateway's HANA user is read-only and stays so.

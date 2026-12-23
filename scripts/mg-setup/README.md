@@ -16,7 +16,8 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
    eats tax"). To take it out: on the computer that runs the SAP push, in the `mgmg-sap` folder,
    `node .\mg-test-item.mjs --remove --self-signed`; it asks for the code, a SAP Business One user and YES.
 6. **Sales MG -> SAP** (`mg-sales-gate.mjs`) - a sale in MG becomes a DRAFT in SAP; accounting opens it (Document Drafts), sets the VAT
-   and serial numbers and presses Add. No products, payments or VAT come from us.
+   and serial numbers and presses Add. No products and nothing about VAT come from us; real invoices and payments only while their own
+   switches are on (`/mgsotuv`, both off until pressed; spec 42).
    * Render, `mgmg-api`: `MG_SAP_CARD_CODE` = SAP's code of the walk-in customer.
    * Copy the file into the `mgmg-sap` folder on the office computer (beside `gateway` and `push`), then in that folder
      `node .\mg-sales-gate.mjs --check --self-signed`: it signs in and looks, puts nothing in.
@@ -24,6 +25,8 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
    * `node .\mg-sales-gate.mjs --self-signed` and leave the window open. After a restart start it again: the SAP password is never saved.
    * A newer version of the file: copy it over the old one in the `mgmg-sap` folder, Ctrl+C in the open window, start it again. `/mgsotuv`
      says when the one in the office is too old.
+   * `node .\mg-sales-gate.mjs --try-payment --self-signed`: makes two payment drafts of 100 000 so'm (50210, 57221), reads them, deletes them.
+     It must say RIGHT twice before payments are switched on.
    * Goods that come back: the program deletes a draft only if it made it itself and nobody has changed it; a real document never.
 7. **A look at SAP's payments** (`mg-sap-look.mjs`, reads only) - `node .\mg-sap-look.mjs --self-signed` in the `mgmg-sap` folder; copy what it
    prints between the two lines. It shows field names, yes / no and percentages, no sums and no customers.

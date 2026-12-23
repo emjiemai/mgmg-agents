@@ -17704,7 +17704,7 @@ def test_mg_gate_1222() -> None:
           [w for w in ("қоралама", "бухгалтер", "ҚҚС", "Товар", "қўлда") if w not in gate.ASK], [])
     check("callback data fits Telegram", [b["callback_data"] for k in (gate.ask_buttons(), gate.buttons({"enabled": True}, 1), gate.buttons({"enabled": False}))
                                           for r in k["inline_keyboard"] for b in r if len(b["callback_data"]) > 64], [])
-    check_true("▶️ refused: the screen itself says so and why, and it is recorded", "gate.NOT_ON + text" in (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
+    check_true("▶️ refused: the screen itself says so and why, and it is recorded", all(x in (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8") for x in ("else gate.NOT_ON", "why + text"))
                and "_refused" in (root / "integrations" / "mg_shop" / "gate.py").read_text(encoding="utf-8")
                and "MG_SAP_CARD_CODE" in gate.overview(None, {}, [], "settings", ["MG_SAP_CARD_CODE"]))
     check("a result that isn't a short list is refused", asyncio.run(gate.exchange({"results": "x"}))["ok"], False)
@@ -17731,14 +17731,156 @@ def test_mg_gate_1222() -> None:
     script = root / "scripts" / "mg-setup" / "mg-sales-gate.mjs"
     js = script.read_text(encoding="utf-8")
     check_true("office program: ASCII only", js.isascii())
-    check_true("...can send SAP nothing but Login, Logout and Drafts", "(method === 'POST' && ['Login', 'Logout', 'Drafts'].includes(path))" in js
-               and sorted(set(re.findall(r"(?:sap|request)\('(?!GET)(\w+)', '(\w+)'", js))) == [("POST", "Drafts"), ("POST", "Login"), ("POST", "Logout")])
-    check_true("...looks in SAP for the receipt before every draft, and again after a lost answer", js.count("await find(ref)") == 3)
-    check("...nothing about products or VAT", [w for w in ("Items", "PriceAfterVAT", "VatGroup", "TaxCode") if w in js], [])
+    check("...can send SAP nothing but Login, Logout, drafts and (test_mg_finish_1223) a real invoice or payment",
+          sorted(set(re.findall(r"(?:sap|request)\('(?!GET)(\w+)', '(\w+)'", js))),
+          [("POST", x) for x in ("Drafts", "DraftsService_SaveDraftToDocument", "IncomingPayments", "Login", "Logout", "PaymentDrafts")])
+    check_true("...looks in SAP for the receipt before every draft, and again after a lost answer", js.count("await find(ref)") == 4
+               and js.index("late(till); // our server") < js.index("await sap('POST', 'Drafts', body)"))
+    check("...nothing about products or VAT", [w for w in ("PriceAfterVAT", "VatGroup", "TaxCode", "'POST', 'Items", "PATCH") if w in js]
+          + [m for m in re.findall(r"'(\w+)', `Items\(", js) if m != "GET"], [])
     if shutil.which("node"):
         with tempfile.TemporaryDirectory() as tmp:
             r = subprocess.run(["node", str(shutil.copy(script, tmp))], capture_output=True, text=True, timeout=20)
         check_true("...outside the mgmg-sap folder it stops and says so", r.returncode == 1 and "STOPPED: no SAP address" in r.stderr)
+
+
+def test_mg_finish_1223() -> None:
+    """23.12.2026, the owner: «it landed to drafts so now it needs to work for real … 50210 and etc», «it is very risky, double or
+    triple check». Real invoices and payments (mg_shop/finish.py + the office program), two switches, both off. Run end to end the
+    same day against a pretend SAP: 60 cases (lost answers, refusals, sums kept in another currency, a return in the very middle)
+    and random shop days with two office windows: never a payment twice, in a wrong account or of another sum."""
+    print("MG → SAP: real invoices and payments (23.12.2026)")
+    import asyncio
+    import json
+    import shutil
+    import subprocess
+    import tempfile
+    from datetime import datetime, timezone
+
+    from integrations.api import db_viewer
+    from integrations.mg_shop import finish, gate
+
+    root = Path(__file__).resolve().parents[1]
+
+    def receipt(pays: list[tuple[str, int, str | None]], total: int = 100, **more) -> dict:
+        return {"shop": "Abay", "gift": 0, "cashback_used": 0, "debt": None, "parent_id": None, "items": [{"kind": "sale", "product_id": "p", "qty": 1, "total": total}],
+                "payments": [{"name": n, "amount": a, "sap_account": s} for n, a, s in pays], **more}
+
+    check("the cash accounts, as Shaxzod wrote them on 23.12", finish.CASH,
+          {("abay", "cash"): "50210", ("abay", "cash 999"): "50211", ("minor", "cash"): "50220", ("minor", "cash 999"): "50221"})
+    check("one entry for each account; cash on the cash side, cards as a transfer",
+          finish.payments(receipt([("Uzcard", 60, "57221"), ("Cash", 30, "50210"), ("Uzcard", 10, "57221"), ("Click", 0, "57225")])),
+          ([{"account": "57221", "side": "transfer", "amount": 70}, {"account": "50210", "side": "cash", "amount": 30}], None, []))
+    check("Humo has no account in MG: the one the owner named (23.12); typed in MG later, the same one", [finish.payments(receipt([("Humo", 100, a)]))[0] for a in (None, "57202")],
+          [[{"account": "57202", "side": "transfer", "amount": 100}]] * 2)
+    cases = {
+        "account, none in MG": (receipt([("Uzcard", 100, None)]), "account"), "Humo with another account": (receipt([("Humo", 100, "57221")]), "account"), "account, another typed in MG's settings": (receipt([("Uzcard", 100, "57225")]), "account"),
+        "account of the other branch": (receipt([("Cash", 100, "50210")], shop="Minor"), "account"), "a way to pay we don't know": (receipt([("Crypto", 100, "57221")]), "account"),
+        "money that doesn't add up": (receipt([("Cash", 90, "50210")]), "sum"), "no money": (receipt([]), "sum"), "money given back": (receipt([("Cash", 110, "50210"), ("Uzcard", -10, "57221")]), "sum"),
+        "credit": (receipt([("Cash", 100, "50210")], debt={"amount": 1}), "other"), "gift card": (receipt([("Cash", 100, "50210")], gift=5), "other"), "cashback": (receipt([("Cash", 100, "50210")], cashback_used=5), "other"),
+        "exchange": (receipt([("Cash", 100, "50210")], parent_id="x"), "goods"), "no goods": (receipt([("Cash", 100, "50210")], items=[]), "goods")}
+    check("left to accounting: everything that is not a plain sale", {k: finish.payments(r)[:2] for k, (r, _) in cases.items()}, {k: ([], w) for k, (_, w) in cases.items()})
+    check("...and a sale something has come back from", finish.payments(receipt([("Cash", 100, "50210")]), [{}])[1], "goods")
+    check_true("every reason has its words", set(finish.TOLD) <= set(finish.WHY) and {w for _, w in cases.values()} <= set(finish.WHY))
+
+    answers = [{"ref": "MG-1", "state": "paid", "invoice": 5, "payments": [6]}, {"ref": "MG-1", "state": "by_hand", "why": "x"}, {"ref": "MG-1", "state": "landed"},
+               {"ref": "MG-1", "state": "paid", "payments": ["6"]}, {"ref": "MG-1", "state": "paid", "made": "yes"}, "x"]
+    check("answers the server doesn't know are refused", [finish.good(a) for a in answers], [True] + [False] * 5)
+    check("...by the door too", asyncio.run(gate.exchange({"finished": [answers[1]]}))["ok"], False)
+    rows = [{"ref": "MG-1", "tell": ["wrong"], "error": "paid 5 000 000 UZS <b>", "names": []}, {"ref": "MG-2", "tell": ["first_made", "first_paid"], "error": None, "names": []},
+            {"ref": "MG-3", "tell": ["account"], "error": "account", "names": ["Humo <x>"]}, {"ref": "MG-4", "tell": ["failed"], "error": "no", "names": []}, {"ref": "MG-5", "tell": ["half"], "error": "goods", "names": []}]
+    told = "\n".join(finish.news(rows))
+    check_true("the admin hears: stopped and why, the first ones to look at, a payment without its account, what SAP refused; no sum",
+               all(w in told for w in ("🛑 MG-1", "тўхтатилди", "🧾", "💵", "Humo &lt;x&gt;", "MG-4", "🔁", "MG-5: товар айнан")) and "5 000 000" not in told and "<b>." not in told)
+    n, at = {"paid": 1, "open": 2, "by_hand": 3, "failed": 0, "made": 0}, datetime(2026, 12, 23, 9, 0, tzinfo=timezone.utc)
+    off = {"enabled": True, "started_at": at, "seen_at": at, "program": 3, "pay_from": None, "pay_checked": False, "real_from": None, "real_checked": False}
+    keys = lambda sw: [b["callback_data"] for r in gate.buttons(sw, 0, n)["inline_keyboard"] for b in r]  # noqa: E731
+    check("both off: each button asks first", keys(off), ["mgg:askpay", "mgg:askreal", "mgg:show", "mgg:off"])
+    check("on, the first payment is in: «checked» and stop", keys({**off, "pay_from": at}), ["mgg:okpay", "mgg:nopay", "mgg:askreal", "mgg:show", "mgg:off"])
+    check_true("the screen says who does it while they are off", "бухгалтерия қўлда киритади" in gate.overview(off, {}, [], None, [], n) and "фақат қоралама" in gate.overview(off, {}, [], None, [], n))
+    check_true("...and does not promise «only drafts» once real invoices are on", "фақат қоралама" not in gate.overview({**off, "real_from": at}, {}, [], None, [], n))
+    check("the questions say: real, accounting agrees, not by hand too, one first", [w for k, words in (("askpay", ("ҳақиқий", "рози", "киритмасин", "битта")), ("askreal", ("солиқ", "ёзма", "кредит-нота", "битта")))
+                                                                                    for w in words if w not in finish.ASK[k]], [])
+    schema, src, gsrc = [(root / x).read_text(encoding="utf-8") for x in ("database/schema.sql", "integrations/mg_shop/finish.py", "integrations/mg_shop/gate.py")]
+    check_true("schema: both switches are off until pressed", "ADD COLUMN IF NOT EXISTS pay_from TIMESTAMPTZ;" in schema and "ADD COLUMN IF NOT EXISTS real_from TIMESTAMPTZ;" in schema)
+    check("nothing but the two buttons turns them on", (src.count("{since} = now()"), len(re.findall(r"(?:pay|real)_from = now", src + gsrc))), (1, 0))
+    check_true("not while MG sends to SAP itself; one sale at a time; only after the first one is checked", "stop IS DISTINCT FROM 'mg_sap_on'" in finish.DUE and "LIMIT 1" in finish.DUE
+               and "x.state = 'sending'" in finish.DUE and "s.pay_checked OR NOT EXISTS" in finish.DUE and "s.real_checked OR NOT EXISTS" in finish.DUE)
+    check_true("an old ✅ button lifts no brake: something must have been done since the switch", "WHERE made_at >= s.{since} AND {done} IS NOT NULL" in src)
+    check("stopping the gate, or starting it anew, turns both off", gsrc.count("pay_from = NULL, real_from = NULL"), 2)
+    check_true("goods back in the middle of a payment: accounting is told to look", "WHEN state = 'sending' OR payments <> '{}' THEN array_append(tell, 'half')" in src)
+    check_true("a fault here never stops the drafts", re.search(r"try:\n\s+async with conn\.transaction\(\):[^\n]*\n\s+jobs = await finish\.hand_out\(conn\)\n\s+except", gsrc))
+    check_true("/db: closed (sales figures)", "mg_gate_finish" not in db_viewer.TECHNICAL_TABLES)
+    if not shutil.which("node"):
+        return
+    probe = r"""
+import { readFileSync } from 'node:fs';
+const src = readFileSync(process.argv[2], 'utf8'), part = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
+const lock = new Function(part('let may = {}', 'const request = ') + 'return allowed;')();
+const start = (sap) => new Function('sap', 'stop', 'say', part('let may = {}', 'const request = ') + part('const real = (ref)', 'const words = ') + 'return { complete, allowed };')(sap, () => {}, () => {});
+const line = { ItemCode: 'A', Quantity: 1, WarehouseCode: 'W' }, base = { ref: 'MG-1', lines: [line], card: 'C', total: 1000, pays: [{ account: '50210', side: 'cash', amount: 1000 }], real: true, pay: true };
+const run = async (job = {}, { added = false, serial = false, twist = {}, dollars = false, late = false, draft = {}, inv = {} } = {}) => {
+  const doc = (more) => ({ DocEntry: 7, NumAtCard: 'MG-1', DocObjectCode: 'oInvoices', DocumentStatus: 'bost_Open', Cancelled: 'tNO', CardCode: 'C', DocCurrency: 'UZS', DocTotalFc: 1000, DocTotal: 10, PaidToDateFC: 0, DocDate: '2026-12-23', U_typeDel: '-', U_typeSel: '01', U_typepay: '3', DocumentLines: [line], ...more });
+  const st = { Drafts: added ? [] : [doc(draft)], Invoices: added ? [doc(inv)] : [], IncomingPayments: [], PaymentDrafts: [] }, wrote = []; let n = 10, gate;
+  const sap = async (method, path, data) => {
+    if (!gate.allowed(method, path)) throw new Error(`locked ${path}`);
+    const [, where, key] = /^(\w+)(?:\('?(\w+)'?\))?/.exec(path); if (method !== 'GET') wrote.push(`${method} ${where}`);
+    if (where === 'Items') return { status: 200, json: { ManageSerialNumbers: serial ? 'tYES' : 'tNO', ManageBatchNumbers: 'tNO' } };
+    if (where.startsWith('DraftsService')) { st.Invoices = [doc(inv)]; st.Drafts = []; return { status: 204, json: null, error: '' }; }
+    if (method === 'DELETE') { st[where] = []; return { status: 204 }; }
+    if (method === 'GET') { const one = key && st[where].find((d) => d.DocEntry === Number(key)); return key ? { status: one ? 200 : 404, json: one ?? null, error: 'none' } : { status: 200, json: { value: st[where] } }; }
+    const k = dollars ? 1 : 100, d = { ...data, DocEntry: ++n, Cancelled: 'tNO', CashSum: data.CashSum / k, CashSumFC: data.CashSum, ...(where === 'IncomingPayments' ? twist : {}) }; st[where].push(d);
+    if (where === 'IncomingPayments') st.Invoices[0].PaidToDateFC += data.CashSum; return { status: 201, json: d };
+  };
+  gate = start(sap); let r; try { r = await gate.complete({ ...base, ...job }, late ? 0 : undefined); } catch (e) { r = { state: 'throws' }; }
+  return [r.state, r.why ?? (r.error ? 'said' : null), wrote.join(' '), gate.allowed('POST', 'IncomingPayments') || gate.allowed('POST', 'DraftsService_SaveDraftToDocument')];
+};
+// another window types the same sale: 'before' ours arrives, or 'after' it
+const twin = async (invoices, before, after = [], stuck = false, till) => {
+  const st = { Drafts: [], Invoices: [] }, wrote = [], put = (w, n) => st[w].push({ DocEntry: n, NumAtCard: 'MG-1', DocObjectCode: 'oInvoices', DocumentStatus: 'bost_Open', DocumentLines: [line] });
+  const sap = async (method, path) => {
+    const [, where, n] = /^(\w+)(?:\((\d+)\))?/.exec(path); if (method !== 'GET') wrote.push(`${method} ${path}`);
+    if (method === 'POST') { for (const i of invoices) put('Invoices', i); for (const i of before) put('Drafts', i); put('Drafts', 9); for (const i of after) put('Drafts', i); return { status: 201, json: { DocEntry: 9, DocObjectCode: 'oInvoices' } }; }
+    if (method === 'DELETE') { if (!stuck) st[where] = st[where].filter((d) => d.DocEntry !== Number(n)); return { status: stuck ? 400 : 204, error: 'no' }; }
+    return { status: 200, json: n ? st[where].find((d) => d.DocEntry === Number(n)) : { value: st[where] } };
+  };
+  const wait = (go) => { if (after.length) st.Drafts = st.Drafts.filter((d) => !after.includes(d.DocEntry)); go(); }; // five seconds later the other window has taken its own out
+  const work = new Function('sap', 'stop', 'say', 'setTimeout', part('const real = (ref)', 'const words = ') + 'return work;')(sap, () => {}, () => {}, wait);
+  let r; try { r = await work({ ref: 'MG-1', kind: 'invoice', body: { NumAtCard: 'MG-1', DocObjectCode: '13', DocumentLines: [line] } }, till); } catch { r = { state: 'throws' }; }
+  return [r.state, r.doc_entry ?? r.error ?? null, wrote.join(' ')];
+};
+console.log(JSON.stringify({
+  lock: [['POST', 'IncomingPayments'], ['POST', 'DraftsService_SaveDraftToDocument'], ['POST', 'Invoices'], ['POST', 'CreditNotes'], ['POST', 'Items'], ['POST', 'BusinessPartners'], ['PATCH', 'Invoices(7)'], ['POST', 'Invoices(7)/Cancel'], ['DELETE', 'IncomingPayments(7)'], ['PATCH', "Items('x')"]].map((x) => lock(...x)),
+  both: await run(), payOnly: await run({ real: false }), added: await run({ real: false }, { added: true }), realOnly: await run({ pay: false }), serial: await run({}, { serial: true }), dollars: await run({}, { dollars: true }),
+  twisted: await run({}, { twist: { CashAccount: '50211' } }), late: await run({}, { late: true }), sum: await run({}, { draft: { DocTotalFc: 1000.01 } }), own: await run({}, { draft: { U_typeSel: null } }), touched: await run({}, { draft: { DocumentLines: [{ ...line, Quantity: 2 }] } }),
+  paid: await run({}, { added: true, inv: { PaidToDateFC: 1000, DocumentStatus: 'bost_Close' } }), partly: await run({}, { added: true, inv: { PaidToDateFC: 400 } }), cancelled: await run({}, { added: true, inv: { Cancelled: 'tYES' } }), rounding: await run({}, { added: true, inv: { DocTotalFc: 999.99 } }),
+  twins: await twin([], [7]), twinsReal: await twin([8], []), twinsFirst: await twin([], [], [12]), twinsStay: await twin([], [7], [], true), old: await twin([], [], [], false, 0),
+  otherAccount: await run({ pays: [{ account: '51100', side: 'transfer', amount: 1000 }] }), otherSum: await run({ total: 900 }),
+}));
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "probe.mjs").write_text(probe, encoding="utf-8")
+        run = subprocess.run(["node", str(Path(tmp) / "probe.mjs"), str(root / "scripts" / "mg-setup" / "mg-sales-gate.mjs")], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    got = json.loads(run.stdout) if run.returncode == 0 else {"error": run.stderr[-600:]}
+    check("office program: locked by default — no real invoice, payment, credit memo, product, customer, change or cancellation", got.pop("lock", got), [False] * 10)
+    for name, key, want in (  # found on 23.12 by a random shop day with two windows; the same had been possible since 22.12
+            ("two windows type one sale at the same moment: the later draft, ours, goes out", "twins", ["landed", 7, "POST Drafts DELETE Drafts(9)"]),
+            ("...the other one is a real invoice already", "twinsReal", ["landed", 8, "POST Drafts DELETE Drafts(9)"]), ("...ours was the first: it stays", "twinsFirst", ["landed", 9, "POST Drafts"]),
+            ("...SAP doesn't let it out: a person is told", "twinsStay", ["failed", "SAP has this receipt more than once: draft 7, 9. Only one may stay, please delete the rest", "POST Drafts DELETE Drafts(9)"]),
+            ("a sale held for more than five minutes is not typed", "old", ["throws", None, ""])):
+        check(f"office program: {name}", got.pop(key, got), want)
+    make, pay = "POST DraftsService_SaveDraftToDocument", "POST PaymentDrafts DELETE PaymentDrafts POST IncomingPayments"
+    for name, key, want in (
+            ("both on: real invoice, the payment tried as a draft, then entered; locked again after", "both", ["paid", None, f"{make} {pay}"]),
+            ("only payments on, accounting has not added it: nothing", "payOnly", ["waiting", None, ""]), ("...added: the payment", "added", ["paid", None, pay]),
+            ("only invoices on: no payment", "realOnly", ["real", None, make]), ("a serial number item: nothing, a person's", "serial", ["waiting", None, ""]),
+            ("SAP takes the sum as dollars: seen on the draft, no payment", "dollars", ["failed", "said", f"{make} POST PaymentDrafts DELETE PaymentDrafts"]),
+            ("SAP kept another account: everything stops", "twisted", ["wrong", "said", f"{make} {pay}"]), ("too late (a sale offered again elsewhere): nothing", "late", ["throws", None, ""]),
+            ("the draft's total is not what was paid: stays a draft", "sum", ["waiting", "said", ""]), ("the company's own fields are empty: stays a draft", "own", ["waiting", "said", ""]),
+            ("a person has changed the draft: left alone", "touched", ["waiting", None, ""]), ("accounting has paid it: nothing", "paid", ["paid", None, ""]),
+            ("...a part of it: left to them", "partly", ["by_hand", "partly", ""]), ("cancelled: left alone", "cancelled", ["by_hand", "changed", ""]), ("rounding: left to them", "rounding", ["by_hand", "rounding", ""]),
+            ("an account that is neither cash nor card: refused", "otherAccount", ["failed", "said", ""]), ("sums that don't add up: refused", "otherSum", ["failed", "said", ""])):
+        check(f"...{name}", got.get(key), [*want, False])
 
 
 def test_mg_gate_returns_1222() -> None:
@@ -17754,7 +17896,7 @@ def test_mg_gate_returns_1222() -> None:
     import tempfile
     from datetime import datetime, timezone
 
-    from integrations.mg_shop import gate
+    from integrations.mg_shop import finish, gate
     from integrations.mg_shop import sap_drafts as sd
 
     root = Path(__file__).resolve().parents[1]
@@ -17805,8 +17947,8 @@ def test_mg_gate_returns_1222() -> None:
 
     script = root / "scripts" / "mg-setup" / "mg-sales-gate.mjs"
     js = script.read_text(encoding="utf-8")
-    check("office program: it says which one it is", f"program: {gate.PROGRAM} }}" in js, True)
-    check("...one place deletes, and only a draft", re.findall(r"'DELETE', ([^,)]+)", js), ["`Drafts(${drafts[0]}"])
+    check("office program: it says which one it is", f"program: {finish.PROGRAM} }}" in js and finish.PROGRAM > gate.PROGRAM, True)
+    check("...only drafts are ever deleted", re.findall(r"'DELETE', ([^,)]+)", js), ["`Drafts(${mine}", "`Drafts(${drafts[0]}", "`PaymentDrafts(${d.DocEntry}", "`PaymentDrafts(${n}"])
     bank, card = {"sap_by_hand": 1}, {"sap_by_hand": 0}
     check("paid by bank transfer (23.12): accounting enters it and what comes back from it; goods back from a sale we sent stay ours",
           [gate.for_accounting(*a) for a in (("invoice", bank, None), ("credit_note", bank, bank), ("credit_note", bank, card), ("invoice", bank, card),
@@ -17821,7 +17963,7 @@ def test_mg_gate_returns_1222() -> None:
     probe = r"""
 import { readFileSync } from 'node:fs';
 const src = readFileSync(process.argv[2], 'utf8'), part = (a, b) => src.slice(src.indexOf(a), src.indexOf(b));
-const allowed = new Function(part('const allowed = ', 'const request = ') + 'return allowed;')();
+const allowed = new Function(part('let may = {}', 'const request = ') + 'return allowed;')();
 const make = new Function('sap', 'stop', part('const real = (ref)', 'const words = ') + 'return work;');
 const line = (c, q, w = 'W') => ({ ItemCode: c, Quantity: q, WarehouseCode: w }), all = [line('A', 1), line('B', 2)], left = [line('A', 1), line('B', 1)];
 const doc = (lines, more = {}) => ({ DocEntry: 7, NumAtCard: 'MG-1', DocObjectCode: 'oInvoices', DocumentStatus: 'bost_Open', Cancelled: 'tNO', CancelStatus: 'csNo', DocumentLines: lines, ...more });
@@ -18273,6 +18415,7 @@ def main() -> int:
         test_mg_opening_1222,
         test_mg_gate_1222,
         test_mg_gate_returns_1222,
+        test_mg_finish_1223,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

@@ -10,8 +10,8 @@ API loop (5 min) does the rest: receipts that came in late, held ones again, wha
 The owner, all along: «be careful because every entrance might cost, tax problem», «dont add any product there! it eats
 tax». So what lands in SAP is a **draft** of the A/R invoice (or credit memo for a return): SAP's own documentation says a
 draft posts nothing to stock or accounting. Accounting opens it, checks it, picks the serial numbers (MG has none, SAP
-wants them for many watches) and presses Add — that, by a person, makes the document. Nothing here can add a real document,
-a payment or a product.
+wants them for many watches) and presses Add — that, by a person, makes the document. Nothing in this module can add a real
+document, a payment or a product; what comes after the draft, behind two switches of its own, is ``finish.py``.
 
 Render can't reach SAP (office network), so ``scripts/mg-setup/mg-sales-gate.mjs`` runs on the office computer: it asks
 ``POST /webhooks/mg-gate`` for what waits, looks in SAP for the receipt number first (``NumAtCard`` = ``MG-<№>``), puts the
@@ -51,7 +51,7 @@ import httpx
 
 from integrations.common.config import settings
 from integrations.common.logging_setup import setup_logging
-from integrations.mg_shop import sap_drafts
+from integrations.mg_shop import finish, sap_drafts
 from integrations.mg_shop.client import MgShopClient, MgShopError, configured
 
 log = setup_logging("mg_gate")
@@ -178,7 +178,8 @@ def _with_note(comments: str, note: str) -> str:
 async def switch() -> dict[str, Any] | None:
     from integrations.common.db import fetch_one
 
-    return await fetch_one("SELECT enabled, started_at, seen_at, stop, stop_names, silent_told, program FROM mg_gate_switch")
+    return await fetch_one("SELECT enabled, started_at, seen_at, stop, stop_names, silent_told, program, "
+                           "pay_from, pay_checked, real_from, real_checked FROM mg_gate_switch")
 
 
 async def _stop_reason(mg: MgShopClient) -> tuple[str | None, list[str]]:
@@ -331,6 +332,7 @@ async def _keep(receipt: dict[str, Any], original: dict[str, Any] | None, produc
                 for r in returns:
                     body["Comments"] = _with_note(body["Comments"], r["note"])
                 await _put(conn, receipt, d, body, "held" if d.blocks else "waiting", d.blocks, res)
+                await finish.plan(conn, body["NumAtCard"], receipt, returns)
             else:
                 sale = await _one(conn, "SELECT * FROM mg_gate WHERE receipt_id = %s AND kind = 'invoice' FOR UPDATE",
                                   str(receipt.get("parent_id")))
@@ -380,6 +382,7 @@ async def _take_out(conn: Any, sale: dict[str, Any], original: dict[str, Any], r
     rest = next((x for x in sap_drafts.receipt_drafts(kept(original, [*await _taken(conn, ref), back]), products, mapping)
                  if x.kind == "invoice"), None)
     blocks = rest.blocks if rest else {}
+    await finish.halt(conn, ref, rest is not None)
     if blocks and sale["handed"]:  # SAP has frozen an item the customer kept: the draft there stays as it is until that is solved
         return await _put(conn, receipt, d, body, "held", blocks, res, ref)
     new = json.dumps({**sale["body"], "DocumentLines": rest.payload["DocumentLines"] if rest else [],
@@ -401,20 +404,24 @@ async def exchange(body: dict[str, Any]) -> dict[str, Any]:
     """The office program's one call: what it did last time, and what to do next (nothing while the gate is off)."""
     from integrations.common.db import connection, log_action
 
-    results, program = body.get("results") or [], body.get("program") or 1
+    results, finished, program = body.get("results") or [], body.get("finished") or [], body.get("program") or 1
     if not isinstance(results, list) or len(results) > 50 or not isinstance(program, int):
         return {"ok": False, "error": "results must be a short list"}
     for r in results:
         if (not isinstance(r, dict) or not REF.match(str(r.get("ref") or "")) or r.get("state") not in RESULTS
                 or not isinstance(r.get("version") or 1, int)):
             return {"ok": False, "error": "bad result"}
+    if not isinstance(finished, list) or len(finished) > 50 or not all(finish.good(r) for r in finished):
+        return {"ok": False, "error": "bad result"}
     if body.get("take"):
         await look()
     async with connection() as conn:
         sw = await _one(conn, "UPDATE mg_gate_switch SET seen_at = now(), silent_told = FALSE, program = COALESCE(%s, program) RETURNING enabled",
                         min(program, 99) if body.get("take") else None)
         done = [x for x in [await _settle(conn, r) for r in results] if x]
+        ended = [x for x in [await finish.settle(conn, r) for r in finished] if x]
         docs: list[dict[str, Any]] = []
+        jobs: list[dict[str, Any]] = []
         if sw and sw["enabled"] and body.get("take"):
             await conn.execute("UPDATE mg_gate SET state = 'failed', error = %s, told = FALSE, "
                                "updated_at = now() WHERE state = 'sending' AND tries >= %s "
@@ -427,12 +434,19 @@ async def exchange(body: dict[str, Any]) -> dict[str, Any]:
                 "RETURNING ref, kind, body, version, take_out, in_sap AS known, sent",
                 (RESEND_MINUTES, program >= PROGRAM, TAKE))).fetchall()
             docs = [dict(r) for r in rows]
+            if not docs and program >= finish.PROGRAM:  # drafts first; under the lock taken on mg_gate_switch above
+                try:
+                    async with conn.transaction():  # whatever goes wrong here, the drafts go on
+                        jobs = await finish.hand_out(conn)
+                except Exception as exc:  # noqa: BLE001
+                    log.error("mg gate: the next invoice / payment could not be chosen: {}", type(exc).__name__)
         left = await _one(conn, "SELECT count(*) AS n FROM mg_gate WHERE state = 'waiting'")
-    if done:
-        counts = {x: done.count(x) for x in sorted(set(done))}
-        await log_action(agent=AGENT, action="sales_into_sap_drafts", target_system="sap", status="failure" if "failed" in counts else "success",
-                         run_id=uuid.uuid4(), mode="write", payload=counts)
-    return {"ok": True, "enabled": bool(sw and sw["enabled"]), "docs": docs, "waiting": left["n"]}
+    for what, action in ((done, "sales_into_sap_drafts"), (ended, "invoices_and_payments")):
+        if what:
+            counts = {x: what.count(x) for x in sorted(set(what))}
+            await log_action(agent=AGENT, action=action, target_system="sap", status="failure" if {"failed", "wrong"} & set(counts) else "success",
+                             run_id=uuid.uuid4(), mode="write", payload=counts)
+    return {"ok": True, "enabled": bool(sw and sw["enabled"]), "docs": docs, "finish": jobs, "waiting": left["n"]}
 
 
 async def _settle(conn: Any, r: dict[str, Any]) -> str | None:
@@ -537,6 +551,7 @@ async def tick() -> None:
     rows = await fetch_all("UPDATE mg_gate SET told = TRUE WHERE NOT told AND (state IN ('held', 'failed') OR error = ANY(%s)) "
                            "RETURNING ref, state, blocks, error, take_out, original", (list(HANDS_OFF),))
     parts += problem_lines(sorted(rows, key=lambda r: r["ref"]))
+    parts += await finish.unheard()
     if sw["program"] < PROGRAM:
         rows = await fetch_all("UPDATE mg_gate SET told = TRUE WHERE NOT told AND state = 'waiting' AND (take_out OR version > 1) RETURNING ref")
         if rows:
@@ -567,13 +582,14 @@ def ask_buttons() -> dict[str, Any]:
                                 [{"text": "↩️ Орқага", "callback_data": f"{SWITCH_PREFIX}:show"}]]}
 
 
-def buttons(sw: dict[str, Any] | None, failed: int = 0) -> dict[str, Any]:
+def buttons(sw: dict[str, Any] | None, failed: int = 0, ends: dict[str, int] | None = None) -> dict[str, Any]:
     def b(text: str, target: str) -> dict[str, str]:
         return {"text": text, "callback_data": f"{SWITCH_PREFIX}:{target}"}
 
     rows = [[b("🔁 Рад этилганларни қайта юбориш", "retry")]] if failed else []
     if sw and sw["enabled"]:
-        return {"inline_keyboard": rows + [[b("🔄 Янгилаш", "show"), b("⏸ Тўхтатиш", "off")]]}
+        more = finish.buttons(sw, ends, SWITCH_PREFIX) if ends else []
+        return {"inline_keyboard": rows + more + [[b("🔄 Янгилаш", "show"), b("⏸ Ҳаммасини тўхтатиш", "off")]]}
     if sw:
         return {"inline_keyboard": rows + [[b("▶️ Давом этиш (танаффусдагилар билан)", "on")], [b("▶️ Шу пайтдан бошлаш", "ask")]]}
     return {"inline_keyboard": [[b("▶️ Ёқиш", "ask")]]}
@@ -583,7 +599,7 @@ NOT_ON = "❗️ <b>Ёқилмади.</b> Сабаби ⛔ қаторида. Т�
 
 
 def overview(sw: dict[str, Any] | None, counts: dict[str, int], problems: list[dict[str, Any]], stop: str | None,
-             names: list[str]) -> str:
+             names: list[str], ends: dict[str, int] | None = None) -> str:
     from integrations.common.timeutil import to_local
 
     stamp = lambda at: f"{to_local(at):%d.%m %H:%M}" if at else "ҳали йўқ"  # noqa: E731
@@ -601,8 +617,11 @@ def overview(sw: dict[str, Any] | None, counts: dict[str, int], problems: list[d
             lines.append(f"Товари қайтгани учун SAP'да ҳужжати йўқ сотувлар: {counts['void']}")
         if on and sw["seen_at"] and sw["program"] < PROGRAM:
             lines.append(OLD_PROGRAM + ".")
+        if on and ends:
+            lines += finish.status_lines(sw, ends, stamp)
     lines += problem_lines(problems)
-    lines.append("\nSAP'га фақат қоралама тушади: ҳақиқий ҳужжатни бухгалтер ўзи киритади. Товар қўшилмайди.")
+    lines.append("\nТовар SAP'га ҳеч қачон қўшилмайди." if sw and sw.get("real_from") else
+                 "\nSAP'га фақат қоралама тушади: ҳақиқий ҳужжатни бухгалтер ўзи киритади. Товар қўшилмайди.")
     return "\n".join(lines)
 
 
@@ -616,7 +635,8 @@ async def screen() -> tuple[str, dict[str, Any]]:
                                "OR (error = ANY(%s) AND updated_at > now() - interval '7 days') ORDER BY created_at DESC LIMIT 60",
                                (list(HANDS_OFF),))
     stop, names = await check()
-    return overview(sw, counts, problems, stop, names), buttons(sw, counts.get("failed", 0))
+    ends = await finish.counts()
+    return overview(sw, counts, problems, stop, names, ends), buttons(sw, counts.get("failed", 0) + ends["failed"], ends)
 
 
 async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
@@ -632,7 +652,7 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
             return re.sub(r"<[^>]+>", "", _stop_line(stop, names))[:190]
     if target == "new":
         await execute("INSERT INTO mg_gate_switch (id, enabled, set_by) VALUES (TRUE, TRUE, %s) ON CONFLICT (id) DO UPDATE SET "
-                      "enabled = TRUE, started_at = now(), stop = NULL, stop_names = '{}', silent_told = FALSE, "
+                      "enabled = TRUE, started_at = now(), pay_from = NULL, real_from = NULL, stop = NULL, stop_names = '{}', silent_told = FALSE, "
                       "set_by = EXCLUDED.set_by, set_at = now()", (by,))
     elif target == "on":
         if not await execute("UPDATE mg_gate_switch SET enabled = TRUE, set_by = %s, set_at = now()", (by,)):
@@ -640,8 +660,9 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
     elif target == "retry":
         # in_sap = FALSE: after a person took the old draft out by hand, nothing there is right, and the new one goes in
         await execute("UPDATE mg_gate SET state = 'waiting', tries = 0, error = NULL, in_sap = FALSE, updated_at = now() WHERE state = 'failed'")
+        await execute("UPDATE mg_gate_finish SET state = 'open', tries = 0, error = NULL, next_at = now(), updated_at = now() WHERE state = 'failed'")
     else:
-        await execute("UPDATE mg_gate_switch SET enabled = FALSE, set_by = %s, set_at = now()", (by,))
+        await execute("UPDATE mg_gate_switch SET enabled = FALSE, pay_from = NULL, real_from = NULL, set_by = %s, set_at = now()", (by,))
     await log_action(agent=AGENT, action=f"switch_{target}", target_system="postgres", status="success", run_id=run_id,
                      mode="write", payload={})
     return ""

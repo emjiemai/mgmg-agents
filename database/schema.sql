@@ -2327,4 +2327,31 @@ CREATE TABLE IF NOT EXISTS mg_gate_switch (
     set_by       TEXT         NOT NULL,
     set_at       TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
-ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS program INTEGER NOT NULL DEFAULT 1;  -- what the office program can do (2 = take its own draft out)
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS program INTEGER NOT NULL DEFAULT 1;  -- what the office program can do (2 = take its own draft out, 3 = finish.py)
+-- Real invoices and payments (23.12, mg_shop/finish.py). *_from: NULL = off; only receipts made after it. *_checked: a person has
+-- looked at the first one in SAP; until then only one is done.
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS pay_from TIMESTAMPTZ;
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS pay_checked BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS real_from TIMESTAMPTZ;
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS real_checked BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS mg_gate_finish (                  -- one row per sale whose invoice / payment may be ours to make
+    ref         TEXT         PRIMARY KEY REFERENCES mg_gate (ref),
+    made_at     TIMESTAMPTZ  NOT NULL,                       -- the receipt's time in MG
+    total       BIGINT       NOT NULL,
+    pays        JSONB        NOT NULL,                       -- [{account, side, amount}]
+    state       TEXT         NOT NULL CHECK (state IN ('open', 'sending', 'paid', 'by_hand', 'failed', 'void')),
+    person      BOOLEAN      NOT NULL DEFAULT FALSE,         -- its invoice is a person's to add (serial / batch number, changed, refused)
+    real_tried  BOOLEAN      NOT NULL DEFAULT FALSE,         -- the office program was told it may make it real
+    made_on     TIMESTAMPTZ,                                 -- the program made the invoice real
+    paid_on     TIMESTAMPTZ,                                 -- the program entered the payment (NULL with state paid: a person did)
+    invoice     BIGINT,
+    payments    BIGINT[]     NOT NULL DEFAULT '{}',          -- SAP's numbers
+    error       TEXT,
+    names       TEXT[]       NOT NULL DEFAULT '{}',
+    tell        TEXT[]       NOT NULL DEFAULT '{}',          -- what the admin has not heard yet
+    tries       INTEGER      NOT NULL DEFAULT 0,
+    next_at     TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    created_at  TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mg_gate_finish_open ON mg_gate_finish (next_at) WHERE state IN ('open', 'sending');
