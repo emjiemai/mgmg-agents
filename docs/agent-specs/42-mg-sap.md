@@ -130,7 +130,8 @@ one sale at once) and random shop days with two windows, more than 2 000 sales. 
 nobody heard of); after the repairs, about 1 300 sales: no draft, invoice or payment twice, none on a wrong account or of another sum. A sale whose price per piece doesn't divide
 evenly (3 for 1000 = 999.99) is left to a person. **On the real SAP,
 23.12, about 11:20:** `--try-payment` said RIGHT for the transfer (57221) and the cash (50210), both drafts deleted: a new payment's sums are given in so'm.
-The office runs program 3 since then. **Not proved yet:** the first real payment and the first real invoice.
+The office runs program 3 since then. **First real one, 23.12 13:01:** MG-7 (one item without numbers, Minor, cash) became a real invoice with its payment
+on 50220, 22 seconds after the sale; read back, account, sum and «paid» as sent. Accounting's look and the two ✅ are still to come.
 
 **How to start.** (1) New `mg-sales-gate.mjs` on the office computer, done; (2) `--try-payment` says RIGHT twice, done; (3) accounting agrees: yes on 23.12, as the owner passed it on;
 (4) 💵 first, pressed by the owner on 23.12 at 12:01: accounting adds one invoice, looks at the payment, ✅; (5) 🧾 the same way.
@@ -139,7 +140,7 @@ The office runs program 3 since then. **Not proved yet:** the first real payment
 * **Paid by bank transfer** (`sap_by_hand`): not sent at all, accounting enters it; the same for what comes back from it.
 * `scripts/mg-setup/mg-sap-look.mjs` (reads only, no sums) is where the counts above come from; `--free` lists the goods at Abay that need no number.
 * **First tries (23.12):** 💵 on 12:01, 🧾 on 12:38 (the owner). MG-4 (a USB cable, two kinds of cash) landed as draft 549 and went out again after its
-  return in 4 seconds; MG-6, the same cable with both switches on, stayed draft 550: left to a person, as an item that needs a number is.
+  return in 4 seconds; MG-6, the same cable with both switches on, stayed draft 550: a batch item (`--item` said so).
 
 Open: when a draft is added, the Billz → SAP check (spec 17) sees an invoice with no Billz cheque; the gateway doesn't send `NumAtCard`, so
 it can't tell MG's invoices apart yet. A record of which drafts accounting added isn't kept.
