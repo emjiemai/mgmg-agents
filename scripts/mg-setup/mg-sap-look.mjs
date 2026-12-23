@@ -1,7 +1,7 @@
-// Looks at how SAP keeps the shop's payments, before anything real is ever sent (2026-12-23, spec 42). READS ONLY.
+// Looks at how the shop's invoices are made in SAP, before anything real is ever sent (2026-12-23, spec 42). READS ONLY.
 //   node mg-sap-look.mjs --self-signed
 // Put it into the mgmg-sap folder (beside "gateway"). It asks for a SAP Business One user; the password is not shown and not saved.
-// It prints field names, yes / no and percentages: no sums and no customers, so the output can be copied into the chat.
+// It prints field names, yes / no and counts: no sums and no customers, so the output can be copied into the chat. Takes about a minute.
 import https from 'node:https';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -36,10 +36,6 @@ const request = (method, path, body) => new Promise((done, fail) => {
   r.on('timeout', () => r.destroy(new Error('no answer in 90 seconds'))); r.on('error', fail); r.end(data ?? undefined);
 });
 const get = async (path) => { try { const r = await request('GET', path); return r.status === 200 ? r : { ...r, json: null }; } catch (e) { return { status: 0, json: null, text: '', error: e.message }; } };
-const near = (a, b) => Math.abs(Number(a) - Number(b)) <= Math.max(0.02, Math.abs(Number(b)) * 0.0005);
-const same = (v, all) => Object.entries(all).filter(([, x]) => Number(x) && near(v, x)).map(([k]) => k).join(' = ') || 'nothing known';
-const filled = (o, skip = []) => Object.keys(o ?? {}).filter((k) => !Array.isArray(o[k]) && !skip.includes(k) && ![null, '', 0, 'tNO'].includes(o[k])).join(', ');
-
 console.log(`\nLooking at SAP, reading only: ${SAP}, company ${COMPANY}\n`);
 const user = await ask('SAP user: '), password = await ask('SAP password: ', true);
 const inside = await request('POST', 'Login', { CompanyDB: COMPANY, UserName: user, Password: password }).catch((e) => stop(`${e.message}${/self.signed|certificate/i.test(e.message) ? '. Run it with --self-signed' : ''}`));
@@ -47,41 +43,50 @@ if (inside.status !== 200) stop(`SAP did not accept the login: ${inside.error} (
 console.log('SAP login accepted.\n\n===== COPY FROM HERE =====');
 console.log('SAP version', inside.json?.Version ?? '?');
 
-const meta = (await get('$metadata')).text, type = (n) => new RegExp(`<(?:Complex|Entity)Type Name="${n}"[\\s\\S]*?</(?:Complex|Entity)Type>`).exec(meta)?.[0] ?? '';
-const props = (n) => [...type(n).matchAll(/<Property Name="([^"]+)"/g)].map((m) => m[1]), some = (n, re) => props(n).filter((p) => re.test(p)).join(', ') || 'none';
-console.log('\n1. What this SAP can do');
-console.log('  actions:', [...new Set(meta.match(/\b(?:DraftsService|PaymentDrafts?\w*|PaymentsDrafts?\w*)_?\w*/g) ?? [])].slice(0, 25).join(', ') || 'none');
-console.log('  Payment:', some('Payment', /Curr|Sum|Account|Ref|Remark|Rate|Date|DocType|Total/));
-console.log('  PaymentInvoice:', props('PaymentInvoice').join(', ') || 'none');
-console.log('  Document:', some('Document', /Total|Paid|VatSum|Curr|Rate|Series/));
-console.log('  Item:', some('Item', /^Manage/));
+// 1. The shop's last invoices: could a program have made them without a person?
+const DOCS = 60, SHOPS = ['G.A._01', '05'], docs = [];
+for (let skip = 0; docs.length < DOCS && skip < 600; skip += 20) {
+  const r = await get(`Invoices?$orderby=${encodeURIComponent('DocEntry desc')}&$top=20&$skip=${skip}&$filter=${encodeURIComponent("DocCurrency eq 'UZS' and Cancelled eq 'tNO'")}`);
+  if (!r.json) { console.log('invoices could not be read:', r.error); break; }
+  if (!r.json.value?.length) break;
+  docs.push(...r.json.value.filter((d) => d.DocumentLines?.some((l) => SHOPS.includes(l.WarehouseCode))));
+}
+docs.length = Math.min(docs.length, DOCS);
+const lines2 = docs.flatMap((d) => d.DocumentLines), codes = [...new Set(lines2.map((l) => l.ItemCode))], items = new Map(), batches = new Map();
+const each = async (list, n, f) => { const q = [...list]; await Promise.all(Array.from({ length: n }, async () => { for (let x; (x = q.shift()) !== undefined;) await f(x); })); };
+await each(codes, 4, async (c) => {
+  const key = encodeURIComponent(c.replace(/'/g, "''")), r = await get(`Items('${key}')?$select=ItemCode,ManageSerialNumbers,ManageBatchNumbers,SalesVATGroup`);
+  items.set(c, r.json ?? {});
+  if (r.json?.ManageBatchNumbers === 'tYES') { const b = await get(`BatchNumberDetails?$select=Batch,Status&$filter=${encodeURIComponent(`ItemCode eq '${c.replace(/'/g, "''")}'`)}`); batches.set(c, b.json?.value ?? null); }
+});
+const kind = (l) => { const x = items.get(l.ItemCode) ?? {}; return x.ManageSerialNumbers === 'tYES' ? 'serial' : x.ManageBatchNumbers === 'tYES' ? 'batch' : x.ItemCode ? 'free' : 'unknown'; };
+const tally = (list) => { const n = new Map(); for (const x of list) n.set(x, (n.get(x) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}: ${v}`).join(', ') || 'none'; };
+const one = (l) => kind(l) === 'free' || (kind(l) === 'batch' && batches.get(l.ItemCode)?.length === 1);
+console.log(`\n1. The shops' last ${docs.length} invoices (${docs.at(-1)?.DocDate?.slice(0, 10) ?? '?'} to ${docs[0]?.DocDate?.slice(0, 10) ?? '?'}), ${lines2.length} lines, ${codes.length} items`);
+console.log('  lines:', tally(lines2.map(kind)));
+console.log('  invoices with a serial number item:', docs.filter((d) => d.DocumentLines.some((l) => kind(l) === 'serial')).length);
+console.log('  invoices with batch items, no serial:', docs.filter((d) => d.DocumentLines.some((l) => kind(l) === 'batch') && !d.DocumentLines.some((l) => kind(l) === 'serial')).length);
+console.log('  invoices free of both:', docs.filter((d) => d.DocumentLines.every((l) => kind(l) === 'free')).length);
+console.log('  invoices free, or with items that have only one batch:', docs.filter((d) => d.DocumentLines.every(one)).length);
 
-console.log('\n2. Payments your colleagues entered');
-for (const [side, sum, account] of [['TransferAccount', 'TransferSum', '57221'], ['TransferAccount', 'TransferSum', '50210'], ['CashAccount', 'CashSum', '50210'], ['CashAccount', 'CashSum', '50211'], ['CashAccount', 'CashSum', '50220']]) {
-  const r = await get(`IncomingPayments?$orderby=${encodeURIComponent('DocEntry desc')}&$top=3&$filter=${encodeURIComponent(`${side} eq '${account}' and Cancelled eq 'tNO'`)}`);
-  if (!r.json) { console.log(`  ${account} ${side}: could not be read: ${r.error}`); continue; }
-  if (!r.json.value?.length) { console.log(`  ${account} ${side}: none`); continue; }
-  for (const p of r.json.value) {
-    const inv = p.PaymentInvoices?.[0], doc = inv ? (await get(`Invoices(${inv.DocEntry})`)).json : null;
-    const totals = doc ? { 'invoice DocTotal': doc.DocTotal, 'invoice DocTotalFc': doc.DocTotalFc, 'invoice DocTotalSys': doc.DocTotalSys } : {};
-    console.log(`  ${account} ${side}: currency ${p.DocCurrency}, local ${p.LocalCurrency}, invoices ${p.PaymentInvoices?.length ?? 0}, type ${inv?.InvoiceType}`);
-    console.log(`      ${sum} is ${same(p[sum], { ...totals, AppliedFC: inv?.AppliedFC, SumApplied: inv?.SumApplied, AppliedSys: inv?.AppliedSys })}`);
-    console.log(`      AppliedFC is ${same(inv?.AppliedFC, totals)}; SumApplied is ${same(inv?.SumApplied, totals)}`);
-    if (doc) console.log(`      invoice: ${doc.DocCurrency}, ${doc.DocumentStatus}, PaidToDate is ${same(doc.PaidToDate, totals)}, PaidToDateFC is ${same(doc.PaidToDateFC, totals)}`);
-    console.log(`      filled: ${filled(p, ['CardName', 'Address'])}`);
-  }
+const inBatch = lines2.filter((l) => kind(l) === 'batch'), names = inBatch.flatMap((l) => (l.BatchNumbers ?? []).map((b) => String(b.BatchNumber)));
+console.log('\n2. Batches');
+console.log('  batches an item has:', tally([...batches.values()].map((b) => (b ? (b.length > 5 ? 'more than 5' : `${b.length}`) : 'not readable'))));
+console.log('  batches chosen on one line:', tally(inBatch.map((l) => (l.BatchNumbers ?? []).length)));
+console.log('  what a batch is called, examples:', [...new Set(names)].slice(0, 8).join(' | ') || 'none');
+console.log('  the batch chosen is the oldest / the newest of the item:', tally(inBatch.map((l) => { const all = (batches.get(l.ItemCode) ?? []).map((b) => b.Batch), b = l.BatchNumbers?.[0]?.BatchNumber; return all.length < 2 ? 'only one' : b === all[0] ? 'oldest' : b === all.at(-1) ? 'newest' : 'another'; })));
+for (const [name, field] of [['all sellable items', ''], ['  with serial numbers', " and ManageSerialNumbers eq 'tYES'"], ['  with batches', " and ManageBatchNumbers eq 'tYES'"], ['  with neither', " and ManageSerialNumbers eq 'tNO' and ManageBatchNumbers eq 'tNO'"]]) {
+  const r = await get(`Items/$count?$filter=${encodeURIComponent(`SalesItem eq 'tYES' and Frozen eq 'tNO'${field}`)}`); console.log(`  ${name}: ${/^\s*\d+\s*$/.test(r.text) ? r.text.trim() : `? ${r.error}`}`);
 }
 
-console.log('\n3. Our draft MG-2');
-const d = (await get(`Drafts?$filter=${encodeURIComponent("NumAtCard eq 'MG-2'")}`)).json?.value?.[0];
-if (!d) console.log('  not there any more');
-else {
-  const l = d.DocumentLines?.[0] ?? {};
-  console.log(`  ${d.DocEntry}: ${d.DocObjectCode}, ${d.DocumentStatus}, currency ${d.DocCurrency}, VAT ${l.TaxPercentagePerRow ?? '?'}% (${l.VatGroup ?? 'no group'}), discount ${d.DiscountPercent ?? 0}%`);
-  console.log(`  what the customer paid (PriceAfterVAT x pieces) is ${same(l.PriceAfterVAT * l.Quantity, { DocTotal: d.DocTotal, DocTotalFc: d.DocTotalFc, DocTotalSys: d.DocTotalSys })}`);
-}
-const it = (await get("Items('010-13278-01')?$select=ItemCode,ManageSerialNumbers,ManageBatchNumbers")).json;
-console.log(`  its item: serial numbers ${it?.ManageSerialNumbers ?? '?'}, batches ${it?.ManageBatchNumbers ?? '?'}`);
-for (const x of ['Invoices', 'IncomingPayments', 'Drafts']) { const r = await get(`${x}?$top=1&$select=DocEntry`); console.log(`  this user may read ${x}: ${r.json ? 'yes' : `NO (${r.error})`}`); }
+// 3. Fields of your company's own (U_...) and series, which SAP may want filled
+console.log('\n3. Other fields on these documents');
+const own = (title, list) => { const keys = [...new Set(list.flatMap((o) => Object.keys(o).filter((k) => k.startsWith('U_') && ![null, ''].includes(o[k]))))]; for (const k of keys) { const v = list.map((o) => o[k]).filter((x) => ![null, '', undefined].includes(x)), d = new Set(v); console.log(`  ${title} ${k}: filled ${v.length} of ${list.length}, ${d.size > 5 || [...d].some((x) => String(x).length > 20) ? `${d.size} different` : tally(v)}`); } if (!keys.length) console.log(`  ${title}: no own fields filled`); };
+own('invoice', docs); own('invoice line', lines2);
+const pays = []; for (const [side, account] of [['TransferAccount', '57221'], ['TransferAccount', '57223'], ['TransferAccount', '57225'], ['CashAccount', '50210'], ['CashAccount', '50220']]) pays.push(...((await get(`IncomingPayments?$orderby=${encodeURIComponent('DocEntry desc')}&$top=6&$filter=${encodeURIComponent(`${side} eq '${account}' and Cancelled eq 'tNO'`)}`)).json?.value ?? []));
+own('payment', pays);
+console.log('  invoice series:', tally(docs.map((d) => d.Series)), '| payment series:', tally(pays.map((d) => d.Series)));
+console.log('  invoice line tax group is the one of the item card:', tally(lines2.map((l) => (l.VatGroup === items.get(l.ItemCode)?.SalesVATGroup ? 'yes' : 'no'))));
+console.log('  invoices made from another document (order, delivery):', docs.filter((d) => d.DocumentLines.some((l) => l.BaseEntry != null)).length);
 console.log('===== TO HERE =====\n\nNothing was changed in SAP.');
 await request('POST', 'Logout').catch(() => {}); process.exit(0);

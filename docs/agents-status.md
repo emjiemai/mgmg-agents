@@ -136,6 +136,7 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
+- 2026-12-23 (2): MG → SAP gate — draft and return proved on the real SAP; batch items found, mg-sap-look.mjs counts them.
 - 2026-12-23: MG → SAP gate — bank transfer receipts are left to accounting; mg-sap-look.mjs (read-only) before real invoices + payments, which are chosen but not built (spec 42).
 - 2026-12-22 (5): MG → SAP gate, goods that come back (spec 42): a sale still a draft in SAP is replaced by what the customer kept, an added one gets a draft credit memo, one touched by a person is left alone and told. Needs the new mg-sales-gate.mjs on the office computer. Not yet run against the real SAP.
 - 2026-12-22 (4): MG → SAP sales gate (spec 42) — MG receipts land in SAP as document drafts through the office program mg-sales-gate.mjs; Admin Bot /mgsotuv, off until ▶️ (needs MG_SAP_CARD_CODE). No VAT, products or payments from us. Not yet run against the real SAP.

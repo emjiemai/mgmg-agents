@@ -77,8 +77,8 @@ back (MG keeps only the difference on an exchange). The replaced sale's remarks 
   gate notices it only when it looks at that number again. A return's stock movement in SAP is accounting's credit memo, not ours.
 * **Tested 22.12** against MG `8429adf` and a pretend SAP: 51 cases and 24 random shop days (sales, returns, swaps, discounts, Add,
   two windows, lost answers), at the end goods and money right receipt by receipt, no number twice. That SAP's Service Layer deletes a
-  draft (`DELETE Drafts(n)` → 204) is from SAP's API reference, **not tried on the real server yet**; if it refuses, the old draft
-  stays, the admin gets SAP's words and what to do.
+  draft (`DELETE Drafts(n)` → 204) is from SAP's API reference and **worked on the real server on 23.12 10:21** (MG-2 returned, draft 546 gone in 9 seconds); if it
+  ever refuses, the old draft stays, the admin gets SAP's words and what to do.
 * **To ask accounting:** how they want a return of an invoice they have already added: our draft credit memo, or cancelling by hand.
 
 ### Real documents and payments (23.12, being prepared, not built)
@@ -91,8 +91,13 @@ until switched on, after accounting agrees.
   the table below; Humo has none yet, 57202 in SAP). «Cancel the sale» in MG makes a full return receipt, so it goes the way above.
 * **The shop's last 57 invoices** (G.A._01, 05 since 20.11): 12 % VAT on every line, 40 hold an item with serial-number cards, 52 have one
   payment of the same customer, day and sum. Payments: UZS, cash on 50210 / 50211 / 50220 / 50221 either as cash or as transfer, cards as transfer.
-* **Unknown until looked at:** SAP's public documentation does not say in which currency a UZS payment's sums are written while the
-  company's currency is USD. `scripts/mg-setup/mg-sap-look.mjs` (reads only, prints no sums) shows how the colleagues' payments are kept.
+* **How SAP keeps their payments** (looked at 23.12, SAP 10.0 `1000340`): one invoice per payment; `DocCurrency` UZS; read back, `CashSum` /
+  `TransferSum` / `SumApplied` are in the company's USD, `CashSumFC` and `PaymentInvoices.AppliedFC` in so'm; the invoice's `PaidToDateFC` =
+  `DocTotalFc` when paid. In which currency a *new* payment's sums must be written is still not proven: to be tried with a payment draft
+  (`PaymentDrafts`), read back and deleted, before any real one. Every payment has the company's own field `U_type` filled.
+* **Batch numbers, found the same day:** the test cable is a **batch** item (`ManageBatchNumbers` tYES), and MG knows no batches either. So
+  «without serial numbers» is not enough: SAP wants a batch on such a line. `scripts/mg-setup/mg-sap-look.mjs` (reads only, no sums) counts
+  how many of the shop's invoices are free of both, how many items have only one batch, and how colleagues choose. Decide after that.
 * **Paid by bank transfer** (`sap_by_hand`, live 23.12): not sent at all, accounting enters it; the same for what comes back from it.
 
 Open: when a draft is added, the Billz → SAP check (spec 17) sees an invoice with no Billz cheque; the gateway doesn't send `NumAtCard`, so
