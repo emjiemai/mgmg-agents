@@ -148,7 +148,7 @@ products than the shop knows from BILLZ: 121 there are only in BILLZ, 58 only in
 Open: when a draft is added, the Billz → SAP check (spec 17) sees an invoice with no Billz cheque; the gateway doesn't send `NumAtCard`, so
 it can't tell MG's invoices apart yet. A record of which drafts accounting added isn't kept.
 
-### Batch and serial numbers (23.12, office program 4; built, both switches off)
+### Batch and serial numbers (23.12, office program 5; both switched on by the owner 23.12, 16:51)
 
 The owner, about the 47 of 60 invoices that stay drafts: «we need to automate it too, so you can start». Two more switches on `/mgsotuv`; they work
 only while 🧾 is on, each only for receipts made after it is pressed. MG itself is not changed.
@@ -169,6 +169,7 @@ A number **typed** wrongly that happens to be another watch of the shop can't be
 | `no_number`, `count`, `places` | no number in the note / they don't fit the goods / in two warehouses of the shop: a person's, for good |
 | `unknown_number`, `no_batch` | SAP doesn't have it in this shop (yet): looked at again for 3 days, goes on by itself once the transfer is in SAP |
 | `no_search` | SAP doesn't let the program look |
+| `old_program` | program 4 still runs in the office: it can do batches, not serial numbers (below); goes on by itself with program 5 |
 
 The number is written on SAP's draft too (`S/N …`), so accounting picks the same one.
 
@@ -191,7 +192,11 @@ As, not the numbers), and tries on a few drafts of its own (`MG-TRY`, deleted at
 expired session; SAP that hides the numbers, forgets them, adds them up, gives another watch out, drops the draft's other line; a person faster at every step; returns
 in the middle) and 48 random shop days, 705 sales, 371 of them made real with numbers: always the watch the note names, always the oldest batch,
 or a draft. Program 3 in the office keeps working with this server; its numbered sales stay drafts.
-**Not yet on the real SAP:** `--try-numbers` first.
+**On the real SAP, 23.12 (`--try-numbers`, program 4):** `user4` is no superuser and may still make and run both searches; a batch number put on a trial draft was
+taken and shown; sent a second time SAP **adds it up** (so the program never sends to a draft that shows a number). Serial numbers: all 26 seen have **no
+status** (SAP's manual: 0 available, 1 unavailable, 2 allocated, no default); program 4 took empty for «not for sale», so every watch would have stayed a
+draft. Program 5 takes empty or 0, never 1 / 2 / reserved. Its trial also compares the draft before and after. **Serial numbers are proved only when
+program 5's trial says READY.**
 
 **How to start.** (1) New `mg-sales-gate.mjs` on the office computer, `--try-numbers` says READY; (2) accounting agrees to two things: always the oldest batch; a scanned number that
 matches SAP's makes the invoice real; (3) 📦, one cable, accounting looks, ✅; (4) 🔢 the same way.

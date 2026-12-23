@@ -199,6 +199,9 @@ const SEARCH = {
   serial: ['MGMG_SERIALS_1', 'MG: serial numbers of an item in a warehouse', 'SELECT T0."DistNumber", T0."MnfSerial", T0."SysNumber", T0."InDate", T0."Status", T1."Quantity", T1."CommitQty" FROM "OSRN" T0 INNER JOIN "OSRQ" T1 ON T1."ItemCode" = T0."ItemCode" AND T1."SysNumber" = T0."SysNumber" WHERE T1."ItemCode" = :item AND T1."WhsCode" = :whs AND T1."Quantity" > 0 ORDER BY T0."InDate", T0."SysNumber"'],
 };
 const bare = (t) => String(t ?? '').replace(/[\s"[\]]/g, '').toUpperCase(), quoted = (t) => encodeURIComponent(`'${String(t).replace(/'/g, "''")}'`), thou = (n) => Math.round(n * 1000) / 1000;
+// May it be sold? A batch starts with status 0 (released; 1 not accessible, 2 locked). A serial number starts without one (all 26 looked at on
+// 23.12): 1 = unavailable, 2 = allocated.
+const open = (kind, status) => status === '0' || (kind === 'serial' && status === '');
 const inStock = async (kind, item, whs) => { // every batch / serial number of the item in that warehouse, the oldest first. free = may be sold
   const rows = [], seen = new Set();
   for (;;) {
@@ -206,8 +209,8 @@ const inStock = async (kind, item, whs) => { // every batch / serial number of t
     if (r.status !== 200 || !Array.isArray(page)) throw new Error(`SAP could not show the ${kind} numbers in stock: ${r.error || r.status}`);
     for (const x of page) {
       if (seen.has(x.SysNumber)) throw new Error(`the ${kind} numbers changed while they were read`);
-      seen.add(x.SysNumber);
-      rows.push({ item, whs, number: String(x.DistNumber ?? ''), other: String(x.MnfSerial ?? ''), sys: x.SysNumber, since: String(x.InDate ?? ''), status: String(x.Status), has: Number(x.Quantity), free: String(x.Status) === '0' ? thou(Number(x.Quantity) - Number(x.CommitQty ?? 0)) : 0 });
+      seen.add(x.SysNumber); const status = String(x.Status ?? '').trim(), has = Number(x.Quantity), kept = Number(x.CommitQty ?? 0);
+      rows.push({ item, whs, number: String(x.DistNumber ?? ''), other: String(x.MnfSerial ?? ''), sys: x.SysNumber, since: String(x.InDate ?? ''), status, has, kept, free: open(kind, status) ? thou(has - kept) : 0 });
     }
     if (!page.length || !(r.json['odata.nextLink'] ?? r.json['@odata.nextLink'])) return rows.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : a.sys - b.sys));
   }
@@ -375,7 +378,7 @@ const complete = async (job, till = Date.now() + 300000) => {
     return cents(after.PaidToDateFC) === cents(total) ? say2('paid') : say2('wrong', { error: 'after the payment SAP does not show the invoice as paid' });
   } catch (e) { if (seen.made) { say(`${ref}: ${e.message}`); return say2('waiting'); } throw e; } finally { may = {}; }
 };
-const WHY = { no_number: 'no serial number in the note, or not one for each piece', count: 'the scanned numbers do not fit the goods', unknown_number: 'the scanned number is not in this shop in SAP', places: 'the numbers are in two warehouses', no_batch: 'not enough of it in the batches of this shop', no_search: 'numbers cannot be looked up, run it once with --try-numbers' };
+const WHY = { no_number: 'no serial number in the note, or not one for each piece', count: 'the scanned numbers do not fit the goods', unknown_number: 'the scanned number is not in this shop in SAP, or it is reserved there', places: 'the numbers are in two warehouses', no_batch: 'not enough of it in the batches of this shop', no_search: 'numbers cannot be looked up, run it once with --try-numbers' };
 const numbers = (r) => (r.why ? `stays a draft: ${WHY[r.why]}${r.unknown?.length ? ` (${r.unknown.join(', ')})` : ''}` : r.move ? `the goods are in another warehouse of the shop (${Object.entries(r.move).map((x) => x.join(' in ')).join(', ')}): the draft is made again` : `SAP has its numbers: ${r.chosen?.join('; ')}`);
 const outcome = (r) => [r.made ? `the real invoice ${r.invoice} is made.${r.chosen ? ` Numbers: ${r.chosen.join('; ')}.` : ''}` : '', { paid: r.by_person ? 'accounting has entered the payment already' : `paid, payment ${r.payments?.join(', ')}`, real: '', waiting: r.error ? `stays a draft for accounting: ${r.error}` : r.person ? 'stays a draft for accounting' : r.needs ? numbers(r) : '', by_hand: `the payment is left to accounting (${r.why})`, failed: `not done: ${r.error}`, wrong: `STOPPED, the switches are off now: ${r.error}` }[r.state]].filter(Boolean).join(' ');
 
@@ -396,7 +399,7 @@ const api = async (body) => {
   return j;
 };
 
-console.log(`\nMG sales -> SAP (program 4, 23.12.2026)\nSAP: ${SAP}, company ${COMPANY}\nOur server: ${API}`);
+console.log(`\nMG sales -> SAP (program 5, 23.12.2026)\nSAP: ${SAP}, company ${COMPANY}\nOur server: ${API}`);
 try { await request('GET', ''); } catch (e) {
   if (/self.signed|certificate|CERT/i.test(`${e.code} ${e.message}`)) stop('the SAP server uses its own certificate. If that address is your SAP server, run it again with --self-signed');
   stop(`the SAP Service Layer does not answer at ${SAP} (${e.code || e.message})`);
@@ -465,12 +468,12 @@ if (has('try-numbers')) {
     for (const kind of runs ? Object.keys(found) : []) {
       const rows = found[kind].flatMap((f) => f.rows);
       line(`${kind}: ${rows.length} numbers of ${found[kind].length} items. How they look: ${tally(rows.map((r) => form(r.number)))}${kind === 'serial' ? `. Manufacturer's number: ${tally(rows.map((r) => form(r.other)))}` : `. Items with more than one batch: ${found.batch.filter((f) => f.rows.length > 1).length}`}`);
-      line(`${kind}: status ${tally(rows.map((r) => r.status))}. Reserved: ${rows.filter((r) => r.free < r.has).length}. Without a date: ${rows.filter((r) => !r.since).length}. Kept: ${tally(found[kind].map((f) => f.kept))}`);
+      line(`${kind}: status ${tally(rows.map((r) => r.status))}. Reserved: ${rows.filter((r) => r.kept > 0).length}. May be sold: ${rows.filter((r) => r.free >= 1).length}. Without a date: ${rows.filter((r) => !r.since).length}. Kept: ${tally(found[kind].map((f) => f.kept))}`);
       const f = found[kind].find((x) => x.rows.some((r) => r.free >= 1)); if (!f) { line(`${kind}: nothing in the shops to try with`); continue; }
       const pick = f.rows.find((r) => r.free >= 1), one = { kind, item: f.item, line: 0, numbers: [{ number: pick.number, sys: pick.sys, qty: 1 }] }, day = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10);
       for (const how of ['added to the draft', 'in the draft from the start']) {
         const later = how.startsWith('added'), told = [], { [FIELD[kind]]: list } = asSap(one), second = later && found[kind === 'batch' ? 'serial' : 'batch'][0]; let n = null;
-        const look = async () => { const d = (await read('Drafts', n)).json, l = { ...one, line: d.DocumentLines[0].LineNum }, has = d.DocumentLines[0][FIELD[kind]]?.length ?? 0; return (shown(d, l) === own(l) ? 'SAP shows it' : has ? `SAP shows ${has} numbers` : 'SAP does not show it') + (second && d.DocumentLines.length !== 2 ? ', BUT THE OTHER LINE IS GONE' : ''); };
+        const look = async (was) => { const d = (await read('Drafts', n)).json, off = was ? [...['DocumentStatus', 'NumAtCard', 'CardCode', 'DocCurrency', 'DocTotalFc', ...OWN].filter((k) => (d[k] ?? '') !== (was[k] ?? '')), ...(goods(d.DocumentLines) === goods(was.DocumentLines) ? [] : ['the goods'])] : [], l = { ...one, line: d.DocumentLines[0].LineNum }, has = d.DocumentLines[0][FIELD[kind]] ?? []; return (shown(d, l) === own(l) ? 'SAP shows it' : has.length ? `SAP shows it otherwise (${has.length} numbers, pieces ${has.map((x) => Number(x.Quantity ?? 1)).join(' + ')})` : 'SAP does not show it') + (second && d.DocumentLines.length !== 2 ? ', BUT THE OTHER LINE IS GONE' : off.length ? `, BUT THE DRAFT CHANGED: ${off.join(', ')}` : ''); };
         try {
           const made = await sap('POST', 'Drafts', { DocObjectCode: '13', CardCode: customer, DocDate: day, DocDueDate: day, TaxDate: day, DocCurrency: 'UZS', NumAtCard: `MG-TRY ${kind}`, Comments: 'MG trial, deleted at once', DocumentLines: [{ ItemCode: f.item, Quantity: 1, PriceAfterVAT: 1000, WarehouseCode: f.whs, ...(later ? {} : { [FIELD[kind]]: list }) }, ...(second ? [{ ItemCode: second.item, Quantity: 1, PriceAfterVAT: 1000, WarehouseCode: second.whs }] : [])] });
           n = made.json?.DocEntry; if (made.status !== 201 || n == null) { line(`${kind} number ${how}: the trial draft was refused: ${made.error}`); continue; }
@@ -479,7 +482,7 @@ if (has('try-numbers')) {
             const { json: d, version } = await read('Drafts', n); may = { numbers: n }; let r;
             try { r = await sap('PATCH', `Drafts(${n})`, { DocumentLines: [asSap({ ...one, line: d.DocumentLines[0].LineNum })] }, version); } finally { may = {}; }
             if (r.status >= 300) { told.push(`${time === 'taken' ? '' : `${time}: `}REFUSED: ${r.error}`); break; }
-            const seen = await look(); told.push(`${time}, ${seen}`); if (!seen.includes('GONE')) taken.add(kind);
+            const seen = await look(d); told.push(`${time}, ${seen}`); if (time === 'taken' && !/BUT|otherwise/.test(seen)) taken.add(kind);
           }
           line(`${kind} number ${how}: ${told.join('; ')}`);
         } catch (e) { line(`${kind} number ${how}: ${e.message}. Run this once more`); } finally { if (n != null) await sap('DELETE', `Drafts(${n})`).catch(() => {}); }
@@ -499,7 +502,7 @@ const round = async () => {
   await report(); // what an earlier round could not tell
   for (;;) {
     const till = Date.now() + 300000; // nothing is written for a job older than that: our server offers it again after 10 minutes (a payment: 20)
-    const { docs, enabled, finish = [] } = await api({ take: true, program: 4, numbers: able });
+    const { docs, enabled, finish = [] } = await api({ take: true, program: 5, numbers: able });
     if (!enabled) return 'the gate is off (Admin Bot: /mgsotuv)';
     if (!docs.length && !finish.length) return '';
     for (const doc of docs) {

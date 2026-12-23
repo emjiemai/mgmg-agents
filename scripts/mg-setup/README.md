@@ -28,7 +28,7 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
      says when the one in the office is too old.
    * `node .\mg-sales-gate.mjs --try-payment --self-signed`: makes two payment drafts of 100 000 so'm (50210, 57221), reads them, deletes them.
      It must say RIGHT twice before payments are switched on.
-   * `node .\mg-sales-gate.mjs --try-numbers --self-signed` (program 4): may this SAP user look up batch and serial numbers? Makes two saved searches
+   * `node .\mg-sales-gate.mjs --try-numbers --self-signed` (program 5): may this SAP user look up batch and serial numbers? Makes two saved searches
      in SAP (once, they only read) and a few trial drafts (`MG-TRY`), which it deletes. The last line must say READY before the batch and serial number
      switches are turned on; if not, it says what a SAP superuser has to allow.
    * Goods that come back: the program deletes a draft only if it made it itself and nobody has changed it; a real document never.

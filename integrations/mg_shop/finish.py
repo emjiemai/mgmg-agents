@@ -36,7 +36,8 @@ from html import escape
 from typing import Any
 
 PROGRAM = 3                 # the office program that can make invoices and payments
-NUMBERS_PROGRAM = 4         # ... and give a draft its batch and serial numbers
+NUMBERS_PROGRAM = 4         # ... and give a draft its batch numbers
+SERIAL_PROGRAM = 5          # ... and its serial numbers: SAP leaves their status empty, which 4 took for «not for sale» (seen in the office, 23.12)
 KINDS = ("batch", "serial")
 NUMBERS_DAYS = 3            # a sale waits this long for SAP to have its number in the shop; then it is a person's
 RESEND_MINUTES = 20         # the office program writes nothing for a job older than 5 minutes, so two never work on one sale
@@ -68,10 +69,11 @@ TOLD = ("account", "changed", "partly", "rounding", "missing")  # the rest is or
 NUMBER_WHY = {
     "no_number": "изоҳда серия рақами йўқ ёки сотилган донадан кам",
     "count": "изоҳдаги серия рақамлари сотилган товарга мос эмас (ортиқча ёки бир хил)",
-    "unknown_number": "сканер қилинган серия рақами SAP'да бу товарда ёки бу дўкон омборида йўқ",
+    "unknown_number": "сканер қилинган серия рақами SAP'да бу товарда ёки бу дўкон омборида йўқ (ёки банд қилинган)",
     "places": "серия рақамлари дўконнинг икки хил омборида турибди",
     "no_batch": "SAP'да бу дўкон омборида партия қолдиғи етмайди",
     "no_search": "офисдаги дастур SAP'дан рақамларни ўқий олмаяпти",
+    "old_program": "офисда ҳали эски дастур ишлаяпти, у серия рақамини танимайди",  # ours, not the program's
 }
 FINAL = ("no_number", "count", "places")
 MOVES = 5                   # a draft is made again at most this many times because its goods are in another warehouse of the shop
@@ -225,7 +227,7 @@ def good(r: Any) -> bool:
 
 async def settle(conn: Any, r: dict[str, Any]) -> str | None:
     """The office program's answer about one sale. What it did in SAP is always kept, even when the sale has changed meanwhile."""
-    row = await _one(conn, "SELECT f.*, s.pay_checked, s.real_checked, s.real_from, s.batch_from, s.batch_checked, s.serial_from, s.serial_checked "
+    row = await _one(conn, "SELECT f.*, s.pay_checked, s.real_checked, s.real_from, s.batch_from, s.batch_checked, s.serial_from, s.serial_checked, s.program "
                            "FROM mg_gate_finish f, mg_gate_switch s WHERE f.ref = %s FOR UPDATE OF f", r["ref"])
     if row is None:
         return None
@@ -253,6 +255,7 @@ async def settle(conn: Any, r: dict[str, Any]) -> str | None:
         state = None
     elif state in ("waiting", "real"):  # looked at again: soon at first, less and less often later
         error, why, needs = str(r["error"])[:300] if r.get("error") else None, r.get("why"), sorted(set(r.get("needs") or []))
+        why = "old_program" if why == "unknown_number" and row["program"] < SERIAL_PROGRAM else why
         await conn.execute("UPDATE mg_gate_finish SET state = 'open', tries = 0, person = person OR %s, error = COALESCE(%s, error), real_tried = FALSE, updated_at = now(), "
                            "next_at = now() + LEAST(GREATEST((now() - created_at) / 20, interval '10 minutes'), interval '2 hours') WHERE ref = %s",
                            (bool(r.get("person")) or why in FINAL, error, ref))
@@ -325,9 +328,11 @@ def number_lines(rows: list[dict[str, Any]]) -> list[str]:
     out = []
     for code, words in NUMBER_WHY.items():
         if rows_ := [r for r in rows if r["error"] == code]:
-            unknown = sorted({x for r in rows_ for x in r["unknown"] or []})[:8]
+            old = code == "old_program"
+            unknown = [] if old else sorted({x for r in rows_ for x in r["unknown"] or []})[:8]
             out.append(f"• {words}: {_refs(rows_)}" + (f" ({escape(', '.join(unknown))})" if unknown else "") + (
-                ". Қоралама қолди, уни бухгалтер киритади" if code in FINAL else f". SAP'да тўғриланса, дастур {NUMBERS_DAYS} кун ичида ўзи давом этади"))
+                ". Қоралама қолди, уни бухгалтер киритади" if code in FINAL else (
+                ". Янги mg-sales-gate.mjs қўйилса" if old else ". SAP'да тўғриланса") + f", дастур {NUMBERS_DAYS} кун ичида ўзи давом этади"))
     return out
 
 
@@ -372,6 +377,8 @@ def status_lines(sw: dict[str, Any], n: dict[str, int], stamp: Any) -> list[str]
                 out.append(f"{icon} {name}: ▶️ {stamp(sw[f'{kind}_from'])} дан кейинги чеклар · қилинди {n[f'made_{kind}']}")
                 if n[f"made_{kind}"] and not sw[f"{kind}_checked"]:
                     out.append("   ⏳ Биринчиси SAP'да. Бухгалтерия текширгач, ✅ босинг, кейин давом этади")
+                if kind == "serial" and sw["program"] < SERIAL_PROGRAM:
+                    out.append("   ⚠️ Офисда ҳали эски дастур ишлаяпти: соатлар ҳозирча қоралама қолади. Янги mg-sales-gate.mjs ни қўйинг")
             else:
                 out.append(f"{icon} {name}: ⏸ қоралама қолади, рақамини бухгалтер танлайди" + (
                     f". Синов (7 кун): {n[f'seen_{kind}']} та сотувдан {n[f'ready_{kind}']} тасининг рақами SAP'да топилди" if n[f"seen_{kind}"] else ""))
@@ -471,7 +478,7 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
     if target == what:
         if not sw or not sw["enabled"]:
             refused = "Аввал дарвозанинг ўзини ёқинг"
-        elif sw["program"] < (NUMBERS_PROGRAM if what in KINDS else PROGRAM) or not sw["seen_at"] or now_local() - sw["seen_at"] > timedelta(minutes=10):
+        elif sw["program"] < {"batch": NUMBERS_PROGRAM, "serial": SERIAL_PROGRAM}.get(what, PROGRAM) or not sw["seen_at"] or now_local() - sw["seen_at"] > timedelta(minutes=10):
             refused = "Офисда янги mg-sales-gate.mjs ишлаб турмаяпти. Уни алмаштириб ишга туширинг, кейин ёқинг"
         elif what in KINDS and not sw["real_from"]:
             refused = "Аввал 🧾 ҳақиқий фактурани ёқинг"

@@ -17935,14 +17935,14 @@ def test_mg_numbers_1223() -> None:
         ok, {**ok, "why": "unknown_number", "unknown": ["3BL9"]}, {**ok, "needs": ["colour"]}, {**ok, "why": "changed"}, {**ok, "state": "by_hand", "why": "no_batch"}, {**ok, "ready": 1},
         {**ok, "unknown": ["x" * 61]}, {**ok, "chosen": "A"}, {**ok, "move": ["A"]}, {**ok, "move": {"A": 10}})], [True, True] + [False] * 8)
     js, src = [(root / x).read_text(encoding="utf-8") for x in ("scripts/mg-setup/mg-sales-gate.mjs", "integrations/mg_shop/finish.py")]
-    check("the office program's reasons have their words here", sorted(re.findall(r"(\w+): '", js[js.index("const WHY = {"):js.index("const numbers = (r)")])), sorted(finish.NUMBER_WHY))
+    check("the office program's reasons have their words here", sorted(re.findall(r"(\w+): '", js[js.index("const WHY = {"):js.index("const numbers = (r)")])), sorted(set(finish.NUMBER_WHY) - {"old_program"}))
     row = {"ref": "MG-1", "tell": [], "error": None, "names": [], "unknown": [], "chosen": []}
     told = "\n".join(finish.news([{**row, "tell": ["first_batch"], "chosen": ["010-1: 2025<b> x1"]}, {**row, "ref": "MG-2", "tell": ["unknown_number"], "unknown": ["3BL9<i>"]},
                                   {**row, "ref": "MG-3", "tell": ["no_number"]}, {**row, "ref": "MG-4", "tell": ["no_batch"]}]))
     check_true("the admin hears: the first one with its number to look at; what stayed a draft, why, and whether it is tried again",
                all(x in told for x in ("📦", "010-1: 2025&lt;b&gt; x1", "✅", "MG-2 (3BL9&lt;i&gt;)", "MG-3. Қоралама қолди", "MG-4. SAP'да тўғриланса")) and "<i>" not in told)
     n, at = {**finish.NONE, "made": 2, "made_batch": 1, "seen_serial": 4, "ready_serial": 3}, datetime(2026, 12, 23, 9, 0, tzinfo=timezone.utc)
-    sw = {"enabled": True, "started_at": at, "seen_at": at, "program": 4, "numbers": True, "pay_from": None, "pay_checked": False, "real_from": at, "real_checked": True,
+    sw = {"enabled": True, "started_at": at, "seen_at": at, "program": 5, "numbers": True, "pay_from": None, "pay_checked": False, "real_from": at, "real_checked": True,
           "batch_from": None, "batch_checked": False, "serial_from": None, "serial_checked": False}
     keys = lambda x: [b["callback_data"].removeprefix("mgg:") for r in gate.buttons(x, 0, n)["inline_keyboard"] for b in r]  # noqa: E731
     check("📦 and 🔢 are offered only once real invoices are on, and ask first", (keys(sw), keys({**sw, "real_from": None})),
@@ -17951,6 +17951,28 @@ def test_mg_numbers_1223() -> None:
     screen = gate.overview(sw, {}, [], None, [], n)
     check_true("the screen: both off, how many would have worked", screen.count("рақамини бухгалтер танлайди") == 2 and "4 та сотувдан 3 тасининг" in screen and "--try-numbers" not in screen)
     check_true("...the program can't look numbers up: said", "--try-numbers" in gate.overview({**sw, "numbers": False}, {}, [], None, [], n))
+    on = {**sw, "batch_from": at, "serial_from": at}
+    check("🔢 on while the office still runs program 4: the screen says so", ["эски дастур" in gate.overview({**on, "program": x}, {}, [], None, [], n) for x in (4, 5)], [True, False])
+
+    class Conn:  # what settle() needs of a connection
+        def __init__(self, program: int) -> None:
+            self.did, self.row = [], {**on, "ref": "MG-1", "state": "sending", "program": program, "made_at": at, "made_on": None, "real_tried": True, "tries": 1,
+                                           "payments": [], "needs": None, "error": None, "paid_on": None}
+
+        async def execute(self, _sql: str, args=()) -> "Conn":
+            self.did.append(args)
+            return self
+
+        async def fetchone(self) -> dict:
+            return self.row
+    said = []
+    for program in (4, 5):
+        conn = Conn(program)
+        asyncio.run(finish.settle(conn, {"ref": "MG-1", "state": "waiting", "needs": ["serial"], "why": "unknown_number", "unknown": ["3BL9"]}))
+        said.append(conn.did[-1])
+    check("program 4 takes every serial number for «not for sale»: the admin hears that the program is old, not that SAP lacks the number", said, [(["old_program"], "MG-1"), (["unknown_number"], "MG-1")])
+    check("...in words", finish.number_lines([{**row, "error": "old_program", "unknown": ["3BL9"]}]),
+          ["• офисда ҳали эски дастур ишлаяпти, у серия рақамини танимайди: MG-1. Янги mg-sales-gate.mjs қўйилса, дастур 3 кун ичида ўзи давом этади"])
     check("the questions say what is agreed to", [w for k, words in (("askbatch", ("энг эски", "рози", "битта", "кредит-нота")), ("askserial", ("Комментарий", "сканер", "тахмин қилмайди", "қўлда ёзмасдан", "рози", "битта")))
                                                   for w in words if w not in finish.ASK[k]], [])
 
@@ -17969,8 +17991,10 @@ def test_mg_numbers_1223() -> None:
             why = await finish.set_switch(target, "t", uuid.uuid4())
         return why[:12], sum("_from = now()" in x for x in done)
     old = datetime.now(timezone.utc) - timedelta(hours=1)
-    check("switched on only with real invoices on, program 4 at work and SAP letting it look", [asyncio.run(press("serial", **x)) for x in (
-        {}, {"real_from": None}, {"program": 3}, {"numbers": False}, {"seen_at": old}, {"enabled": False})],
+    check("batches need program 4, serial numbers 5", [asyncio.run(press(w, program=n)) for w, n in (("batch", 3), ("batch", 4), ("serial", 4), ("serial", 5))],
+          [("Офисда янги ", 0), ("", 1), ("Офисда янги ", 0), ("", 1)])
+    check("switched on only with real invoices on, the right program at work and SAP letting it look", [asyncio.run(press("serial", **x)) for x in (
+        {}, {"real_from": None}, {"program": 4}, {"numbers": False}, {"seen_at": old}, {"enabled": False})],
         [("", 1), ("Аввал 🧾 ҳақи", 0), ("Офисда янги ", 0), ("Офисдаги дас", 0), ("Офисда янги ", 0), ("Аввал дарвоз", 0)])
     check_true("a sale is made real only when each kind it needs is switched on, was on before it, and its first one is checked", all(
         x in finish.DUE for x in ("f.needs IS NULL", "%(numbers)s", *(f"'{k}' <> ALL(f.needs) OR COALESCE(f.made_at >= may.{k}_from AND may.{k}, FALSE)" for k in finish.KINDS),
@@ -18006,9 +18030,12 @@ const run = async ({ kind = 'serial', stock = {}, qty = 1, scanned = [], numbers
       const q = new URLSearchParams(path.split('?')[1]), rows = q.get('item') === "'A'" ? stock[q.get('whs').replaceAll("'", '')] ?? [] : [], at = Number(q.get('$skip') ?? 0); // two rows a page
       return { status: 200, json: { value: rows.slice(at, at + 2).map((r) => ({ ...r })), ...(rows.length > at + 2 ? { 'odata.nextLink': 'x' } : {}) } };
     }
-    if (method === 'PATCH') { if (keep !== 'no') doc.DocumentLines[0][F] = data.DocumentLines[0][F]; if (keep === 'breaks') doc.DocumentLines = []; return { status: 204 }; }
+    if (method === 'PATCH') {
+      const l = doc.DocumentLines[0], had = (l[F] ?? []).length; if (keep !== 'no') l[F] = data.DocumentLines[0][F].map((x) => ({ ...x, Quantity: x.Quantity + had }));
+      if (keep === 'breaks') doc.DocumentLines = []; if (keep === 'lost' && !had) throw new Error('no answer'); return { status: 204 };
+    }
     if (where.startsWith('DraftsService')) {
-      const got = (doc.DocumentLines[0][F] ?? []).map((x) => ({ ...x })); if (!got.length) return { status: 400, error: 'Cannot add row without complete selection of batch/serial numbers' };
+      const got = (doc.DocumentLines[0][F] ?? []).map((x) => ({ ...x })); if (got.reduce((n, x) => n + x.Quantity, 0) !== qty) return { status: 400, error: 'Cannot add row without complete selection of batch/serial numbers' };
       if (keep === 'other') got[0].InternalSerialNumber = 'ZZ999999'; if (keep === 'sly') got[0].InternalSerialNumber = '3BL000001';
       for (const x of got) for (const r of stock.W) if (r.DistNumber === (x.InternalSerialNumber ?? x.BatchNumber)) r.Quantity -= x.Quantity;
       stock.W = stock.W.filter((r) => r.Quantity > 0); st.Drafts = []; st.Invoices = [{ ...doc, DocumentLines: [{ ...line, [F]: hide ? [] : got }] }]; return { status: 204 };
@@ -18017,18 +18044,20 @@ const run = async ({ kind = 'serial', stock = {}, qty = 1, scanned = [], numbers
     return { status: 200, json: { value: st[where] } };
   };
   gate = new Function('sap', 'stop', 'say', code + 'return { complete, allowed, SEARCH };')(sap, () => {}, () => {});
-  let r; try { r = await gate.complete({ ref: 'MG-1', lines: [line], card: 'C', total, pays: [{ account: '50210', side: 'cash', amount: total }], real: true, pay: false, scanned, places, numbers }); } catch (e) { r = { state: 'throws', why: e.message }; }
+  let r; for (const _ of keep === 'lost' ? 'ab' : 'a') try { r = await gate.complete({ ref: 'MG-1', lines: [line], card: 'C', total, pays: [{ account: '50210', side: 'cash', amount: total }], real: true, pay: false, scanned, places, numbers }); } catch (e) { r = { state: 'throws', why: e.message }; }
   return [r.state, r.why ?? (r.error ? 'said' : null), (r.move ? [JSON.stringify(r.move)] : r.chosen ?? r.unknown ?? []).join(' '), wrote.map((x) => x.split(' ')[0]).join(' ')];
 };
-const sn = (DistNumber, SysNumber, more) => ({ DistNumber, SysNumber, MnfSerial: null, InDate: `202601${10 + SysNumber}`, Status: '0', Quantity: 1, CommitQty: 0, ...more }), W = () => ({ W: [sn('3BL000001', 1), sn('3BL000002', 2), sn('3BL000003', 3)], V: [sn('3BL000009', 9)] });
-const B = () => ({ W: [sn('NEW', 3, { Quantity: 9 }), sn('LOCKED', 1, { Quantity: 9, Status: '2' }), sn('OLD', 2, { Quantity: 2 })], V: [sn('V1', 9, { Quantity: 20 })] }), b = (qty, more) => run({ kind: 'batch', stock: B(), qty, ...more }), s = (scanned, more) => run({ stock: W(), scanned, ...more });
+// as the real SAP showed on 23.12: a serial number has no status, a batch has 0; the same number once more adds up
+const sn = (DistNumber, SysNumber, more) => ({ DistNumber, SysNumber, MnfSerial: null, InDate: `202601${10 + SysNumber}`, Status: null, Quantity: 1, CommitQty: 0, ...more }), W = () => ({ W: [sn('3BL000001', 1), sn('3BL000002', 2), sn('3BL000003', 3)], V: [sn('3BL000009', 9)] });
+const bn = (a, n, Quantity, Status = '0') => sn(a, n, { Quantity, Status }), B = () => ({ W: [bn('NEW', 3, 9), bn('LOCKED', 1, 9, '2'), bn('NOSTATUS', 0, 9, null), bn('OLD', 2, 2)], V: [bn('V1', 9, 20)] }), b = (qty, more) => run({ kind: 'batch', stock: B(), qty, ...more }), s = (scanned, more) => run({ stock: W(), scanned, ...more });
 console.log(JSON.stringify({
   lock: [[{}, 'PATCH', 'Drafts(7)', put('SerialNumbers')], [{ numbers: 7 }, 'PATCH', 'Drafts(7)', put('SerialNumbers')], [{ numbers: 7 }, 'PATCH', 'Drafts(8)', put('SerialNumbers')], [{ numbers: 7 }, 'PATCH', 'Drafts(7)', put('Price', 5)], [{ numbers: 7 }, 'PATCH', 'Drafts(7)', { ...put('BatchNumbers'), CardCode: 'X' }],
     [{ numbers: 7 }, 'PATCH', 'Invoices(7)', put('SerialNumbers')], [{}, 'POST', 'SQLQueries', {}], [{ search: true }, 'POST', 'SQLQueries', {}], [{ search: true, numbers: 7, real: true }, 'PATCH', "SQLQueries('x')", {}]].map(([m, ...x]) => lock(m)(...x) === true),
   scan: [sc('3BL012345'), sc('3BL0123453BL055555'), sc('SN3BL012345'), sc('3BL0123456'), sc('7537593405993BL012345'), sc('XY998877'), sc('901234567'), sc('1234567'), sc('12'), sc('01002384B3', '3BL012345'), sc('3BL012345', '7ZZ000001'), sc()],
   oldest: [oldest([{ number: 'a', free: 2 }, { number: 'b', free: 0 }, { number: 'c', free: 5 }], 3).map((x) => x.number + x.qty).join(), oldest([{ number: 'a', free: 2 }], 3)],
   serial: await s(['3BL000002']), none: await s([]), unknown: await s(['3BL777777']), many: await s(['3BL000001', '3BL000002']), less: await s(['3BL000001'], { qty: 2 }), two: await s(['3BL0000013BL000003'], { qty: 2 }), digit: await s(['3BL0000021']), moved: await s(['3BL000009']), apart: await s(['3BL000009', '3BL000001'], { qty: 2 }),
-  elsewhere: await s(['3BL000009'], { places: ['W'] }), look: await s(['3BL000002'], { numbers: [] }), hidden: await s(['3BL000002'], { keep: 'hides' }), forgets: await s(['3BL000002'], { keep: 'no' }), breaks: await s(['3BL000002'], { keep: 'breaks' }), other: await s(['3BL000002'], { keep: 'other' }), sly: await s(['3BL000002'], { keep: 'sly' }),
+  elsewhere: await s(['3BL000009'], { places: ['W'] }), look: await s(['3BL000002'], { numbers: [] }), hidden: await s(['3BL000002'], { keep: 'hides' }), forgets: await s(['3BL000002'], { keep: 'no' }), breaks: await s(['3BL000002'], { keep: 'breaks' }), other: await s(['3BL000002'], { keep: 'other' }), sly: await s(['3BL000002'], { keep: 'sly' }), lost: await s(['3BL000002'], { keep: 'lost' }),
+  sale: (await Promise.all([{}, { Status: '0' }, { Status: '1' }, { Status: '2' }, { CommitQty: 1 }].map((more) => run({ stock: { W: [sn('3BL000001', 1, more)] }, scanned: ['3BL000001'] })))).map((r) => r[1] ?? r[0]),
   closed: await s(['3BL000002'], { search: false }), release: await s(['3BL000002'], { manage: 'bomm_OnReleaseOnly' }), batch: await b(1), split: await b(5), bigger: await b(12), short: await b(30), lookBatch: await b(1, { numbers: ['serial'] }),
 }));
 """
@@ -18050,8 +18079,10 @@ console.log(JSON.stringify({
             ("SAP hides the numbers: proved by what left the stock", "hidden", ["real", None, "A: 3BL000002", "PATCH POST"]), ("SAP did not keep them: it refuses, a draft", "forgets", ["waiting", "said", "A: 3BL000002", "PATCH POST"]),
             ("the draft is not the same afterwards: everything stops, nothing real", "breaks", ["wrong", "said", "", "PATCH"]), ("another watch went out: everything stops", "other", ["wrong", "said", "A: 3BL000002", "PATCH POST"]),
             ("...also when SAP hides the numbers: ours is still in stock", "sly", ["wrong", "said", "A: 3BL000002", "PATCH POST"]),
+            ("the answer to the change got lost: never sent twice, SAP would add it up", "lost", ["real", None, "A: 3BL000002", "PATCH POST"]),
+            ("a serial number without a status is for sale (all of SAP's are so); unavailable, allocated, reserved: a draft", "sale", ["real", "real", "unknown_number", "unknown_number", "unknown_number"]),
             ("SAP does not let it look: a draft", "closed", ["waiting", "no_search", "", ""]), ("numbers not kept in stock: a draft", "release", ["waiting", "said", "", ""]),
-            ("a cable: the oldest batch that is not locked", "batch", ["real", None, "A: OLD x1", "PATCH POST"]), ("more than it has: the next oldest too", "split", ["real", None, "A: OLD x2, NEW x3", "PATCH POST"]),
+            ("a cable: the oldest batch that SAP marks as released", "batch", ["real", None, "A: OLD x1", "PATCH POST"]), ("more than it has: the next oldest too", "split", ["real", None, "A: OLD x2, NEW x3", "PATCH POST"]),
             ("only the shop's other warehouse has enough", "bigger", ["waiting", None, '{"A":"V"}', ""]), ("not enough anywhere: a draft", "short", ["waiting", "no_batch", "", ""]), ("📦 off: only a look", "lookBatch", ["waiting", None, "A: OLD x1", ""])):
         check(f"...{name}", got.get(key), want)
 
@@ -18124,8 +18155,8 @@ def test_mg_gate_returns_1222() -> None:
 
     script = root / "scripts" / "mg-setup" / "mg-sales-gate.mjs"
     js = script.read_text(encoding="utf-8")
-    check("office program: it says which one it is", (re.findall(r"take: true, program: (\d+), numbers: able \}", js), finish.NUMBERS_PROGRAM > finish.PROGRAM > gate.PROGRAM),
-          ([str(finish.NUMBERS_PROGRAM)], True))
+    check("office program: it says which one it is", (re.findall(r"take: true, program: (\d+), numbers: able \}", js), finish.SERIAL_PROGRAM > finish.NUMBERS_PROGRAM > finish.PROGRAM > gate.PROGRAM),
+          ([str(finish.SERIAL_PROGRAM)], True))
     check("...only drafts are ever deleted", re.findall(r"'DELETE', ([^,)]+)", js), ["`Drafts(${mine}", "`Drafts(${drafts[0]}", "`PaymentDrafts(${d.DocEntry}", "`PaymentDrafts(${n}"]
           + ["`Drafts(${n}"] * 2)  # the last two: the trial's own (MG-TRY)
     bank, card = {"sap_by_hand": 1}, {"sap_by_hand": 0}
