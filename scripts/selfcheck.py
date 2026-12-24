@@ -18552,6 +18552,9 @@ def test_mg_gate_returns_1222() -> None:
     check_true("the look at SAP's payments (23.12) can only read", look.isascii() and "method === 'GET' || (method === 'POST' && ['Login', 'Logout'].includes(path))" in look
                and set(re.findall(r"request\('(\w+)', '?(\w+)", look)) == {("GET", "path"), ("POST", "Login"), ("POST", "Logout")})
     check_true("...--free lists only goods without a serial or batch number", all(w in look for w in ("ManageSerialNumbers eq 'tNO' and ManageBatchNumbers eq 'tNO'", "Frozen eq 'tNO'", "NOT COMPLETE")))
+    prices = look[look.index("if (has('prices')) {"):look.index("// 1. The shop's last invoices")]
+    check("...--prices (24.12, Primus): one file on that computer, by SKU, without a quantity (MG would add the pieces once more) or a barcode; no sums on the screen",
+          (look.count("writeFileSync("), "name;sku;retail\\r\\n" in prices, re.findall(r"console\.log\([^\n]*\b(?:sum|som)\b", prices), "SalesItem eq 'tYES'" in prices), (1, True, [], True))
     if not shutil.which("node"):
         return
     probe = r"""

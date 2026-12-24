@@ -263,7 +263,7 @@ exactly this receipt's mark (`MG-12 P1`), and no real payment goes in while one 
 colleagues' credit memos and refunds are kept, then tries both as drafts (`MG-TRY`, deleted): READY; (3) MG's roles as above; (4) accounting agrees; `/mgsotuv` → ↩️ → tick who may → ▶️;
 (5) the first return, later the first exchange: accounting looks, ✅.
 
-## Primus: MG's second division (24.12, `integrations/mg_shop/division.py`; built, every switch off)
+## Primus: MG's second division (24.12, `integrations/mg_shop/division.py`; goods in and sales as drafts on since 24.12, the other switches off)
 
 The owner: «we need to build for Primus too. sklad nomerlari: primus: 01 07 08», with the accounts from Shaxzod. MG was split the same day
 (read at 644067b): one address, two databases. Shops, goods, stock, customers, employees and receipt numbers are apart, and Primus has one
@@ -298,7 +298,9 @@ other way of paying (Humo, Visa … have no account yet), or an account in MG th
 * **Customers.** Primus sells to companies: 42 of its recent invoices went to 34 different named customers; `CP00425` «B2C Primus» is the walk-in one.
   A receipt with a customer picked in MG stays a **draft** (`customer`): accounting picks SAP's customer. Without one it goes to
   `MG_PRIMUS_SAP_CARD_CODE`.
-* **Prices.** BILLZ doesn't know Primus. 📥 brings SAP's quantities on inactive cards without a price; people set prices in MG.
+* **Prices.** BILLZ doesn't know Primus. 📥 brings SAP's quantities on inactive cards without a price; people set prices in MG. SAP's own price lists may help:
+  `mg-sap-look.mjs --prices` (reads only) counts how many of the goods each list prices, `--list N` writes them into a file for MG's import (by SKU, without
+  quantities; tried on MG's own code: prices change, no card or stock is added). Our pushed SAP data has only cost prices; 26 of the 260 goods were sold since September.
 * **A warehouse belongs to one division.** One that is in both settings stops Primus (`whs_twice`), not Garmin.
 * **Salesperson.** SAP has «Махкамов Ғиёсиддин» and «Зунунов Абдукарим»; found by the same name pattern when the names don't match exactly.
 
@@ -307,6 +309,8 @@ in one answer. Program 7 gets Garmin's work as before, Primus's receipts wait an
 
 **Tried** 24.12 against MG 644067b, the real office program and a pretend SAP: seven stories, more than 70 random days with both divisions
 selling the same receipt numbers at once (lost answers, two office windows), and every earlier Garmin suite again. **Not yet against the real SAP.**
+
+**Live state (24.12):** office program 8 runs; opening stock in at 16:18, 251 goods (9 of SAP's 260 are «not for sale» there); ▶️ since 16:42, drafts only.
 
 **To be decided:** whether `CP00425` is right for walk-in buyers; whether warehouse **15** (Abdukarim's: 23 of the sales documents left from it) and **14**
 (Giyosiddin's: 5) belong here too, since sales leave from there today, not only from 01 / 07 / 08; accounts for Humo, Visa and the rest; who

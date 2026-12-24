@@ -44,6 +44,10 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
    * Render, `mgmg-api`: `MG_PRIMUS_LOGIN`, `MG_PRIMUS_PASSWORD`, `MG_PRIMUS_SAP_WAREHOUSES` = `Primus=01,07,08`, `MG_PRIMUS_SAP_CARD_CODE` =
      SAP's code of Primus's walk-in customer. Nothing of Primus goes into `MG_SAP_WAREHOUSES`.
    * Office computer: the new `mg-sales-gate.mjs` (program 8) over the old one, Ctrl+C, start it again. One window serves both divisions.
-   * Admin Bot `/mgkirim_primus`, the opening-stock button: SAP's quantities, no prices (BILLZ doesn't know Primus). Set the prices in MG, count.
+   * Admin Bot `/mgkirim_primus`, the opening-stock button: SAP's quantities, no prices (BILLZ doesn't know Primus), so every card is inactive. Count.
+   * Prices from SAP, if it has them: `node .\mg-sap-look.mjs --prices --self-signed` in the `mgmg-sap` folder says which price lists know these goods
+     (`--shop 01,07,08`). Then `--prices --list 2` makes `primus-prices.csv` there (a list in USD: add `--rate 12000`). It reads SAP only; the sums stay in the file.
+     In MG Primus: Products, Import, New import, From a file. It must say "New products: 0" and "Stock added for: 0". Then Catalog, Actions, Upload a file
+     (the same one), Restore. Load the file as it is: Excel may spoil the codes.
    * Admin Bot `/mgsotuv_primus`, turn it on: drafts first. Then payments, real invoices, batch and serial numbers, returns, one by one;
      the first of each waits for a tick after somebody has looked at it in SAP.

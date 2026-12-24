@@ -79,7 +79,7 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   Only receipts made by the people ticked there (MG's `cashier_id`), after ↩️, once the sale is real and paid; first return and first exchange each wait for ✅; the number = the one our program sold it with
   (`mg_gate_finish.chosen`; SAP shows an invoice's numbers only when it is opened by itself, never in a list), unclear → a draft.
   An existing real document is never touched; a second credit memo never made. Who may return in MG is set in MG's roles by its owner, not by us.
-  **Primus too (24.12, the owner; `mg_shop/division.py`, spec 42 «Primus»; built, every switch off):** MG has two divisions = two databases; `with division.use(PRIMUS)` = its own settings (`MG_PRIMUS_…`), tables (schema `mg_primus`,
+  **Primus too (24.12, the owner; `mg_shop/division.py`, spec 42 «Primus»; goods in 16:18, sales as drafts 16:42, the other switches off; prices missing, `mg-sap-look.mjs --prices`):** MG has two divisions = two databases; `with division.use(PRIMUS)` = its own settings (`MG_PRIMUS_…`), tables (schema `mg_primus`,
   same names) and mark (`MGP-12`); Admin Bot `/mgkirim_primus`, `/mgsotuv_primus`. Warehouses 01, 07, 08; cash by person (Giyosiddin 50110 / 50111, Abdukarim 50120 / 50121), Uzcard 57101, Click 57155, Payme 57106;
   a customer picked in MG → stays a draft; no BILLZ prices. New code of this package reads settings through `division.now()` only; a new table goes into `division.TABLES`. Not yet tried on the real SAP.
   **A message for every MG sale (23.12, `mg_shop/sale_news.py`):** OPS Manager → the Garmin manager only (`MG_SALE_NEWS_ROLES`), ~20 s after Pay, once per receipt; apart from the gate (works while ⏸),

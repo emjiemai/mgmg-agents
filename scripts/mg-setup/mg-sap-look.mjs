@@ -1,10 +1,12 @@
 // Looks at how the shop's invoices are made in SAP, before anything real is ever sent (2026-12-23, spec 42). READS ONLY.
 //   node mg-sap-look.mjs --self-signed
 //   node mg-sap-look.mjs --free --item 010-13278-00 --self-signed    what in the Abay shop needs no serial or batch number (--shop 05: Minor)
+//   node mg-sap-look.mjs --prices --self-signed                       which of SAP's price lists know the goods of Primus (--shop 01,07,08)
+//   node mg-sap-look.mjs --prices --list 2 --self-signed              ... and that list as a file for MG, primus-prices.csv (--rate 12000: so'm for 1 USD)
 // Put it into the mgmg-sap folder (beside "gateway"). It asks for a SAP Business One user; the password is not shown and not saved.
 // It prints field names, yes / no and counts: no sums and no customers, so the output can be copied into the chat. Takes about a minute.
 import https from 'node:https';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import readline from 'node:readline';
@@ -63,6 +65,43 @@ if (has('free')) {
   console.log(`\nIn stock at ${shop}, no serial and no batch number: ${found.length} items (of ${seen} such items in the company)${bad ? `. NOT COMPLETE: ${bad}` : ''}`);
   for (const [n, code, name] of found.slice(0, 40)) console.log(`  ${String(n).padStart(4)} pcs  ${code}  ${name}`);
   if (found.length > 40) console.log(`  ... and ${found.length - 40} more`);
+  console.log('===== TO HERE =====\n\nNothing was changed in SAP.');
+  await request('POST', 'Logout').catch(() => {}); process.exit(0);
+}
+
+// --prices (24.12.2026): MG's Primus has no prices, BILLZ doesn't know it. Does SAP? The sums go into the file on this computer only, never on the screen.
+if (has('prices')) {
+  const shops = (opt('shop') || '01,07,08').split(',').map((x) => x.trim()), goods = [], end = async (m) => { console.log(m); await request('POST', 'Logout').catch(() => {}); process.exit(1); };
+  const wanted = encodeURIComponent("SalesItem eq 'tYES' and InventoryItem eq 'tYES' and QuantityOnStock gt 0"); let seen = 0;
+  for (;;) {
+    const r = await get(`Items?$orderby=ItemCode&$top=20&$skip=${seen}&$filter=${wanted}`);
+    if (!r.json?.value) await end(`the goods could not be read: ${r.error || `HTTP ${r.status}`}`);
+    if (!r.json.value.length) break;
+    if ((seen += r.json.value.length) > 5000) await end('more than 5000 goods: stopped');
+    goods.push(...r.json.value.filter((x) => x.ItemWarehouseInfoCollection?.some((w) => shops.includes(w.WarehouseCode) && Number(w.InStock) > 0)));
+  }
+  const lists = []; for (;;) { const r = await get(`PriceLists?$orderby=PriceListNo&$top=20&$skip=${lists.length}`); if (!r.json?.value) await end(`the price lists could not be read: ${r.error || `HTTP ${r.status}`}`); if (!r.json.value.length) break; lists.push(...r.json.value); }
+  const price = (x, n) => { const p = x.ItemPrices?.find((y) => Number(y.PriceList) === n); return p && Number(p.Price) > 0 ? { sum: Number(p.Price), cur: String(p.Currency || '').trim() || 'no currency' } : null; };
+  console.log(`\nGoods for sale in stock at ${shops.join(', ')}: ${goods.length}. Price lists in SAP: ${lists.length}`);
+  for (const l of lists) {
+    const got = goods.map((x) => price(x, Number(l.PriceListNo))).filter(Boolean), cur = [...new Set(got.map((p) => p.cur))].map((c) => `${c} ${got.filter((p) => p.cur === c).length}`).join(', ');
+    console.log(`  list ${l.PriceListNo}  ${l.PriceListName}${l.Active === 'tNO' ? ' (not active)' : ''}: ${got.length} of ${goods.length} have a price${cur ? ` (${cur})` : ''}${got.length ? `, tax in it: ${l.IsGrossPrice === 'tYES' ? 'yes' : 'no'}` : ''}`);
+  }
+  if (opt('list')) {
+    const n = Number(opt('list')), rate = Number(opt('rate') || 0), rows = [], none = [], foreign = new Set(), cell = (v) => `"${String(v).replace(/"/g, '""')}"`;
+    if (!lists.some((l) => Number(l.PriceListNo) === n)) await end(`\nthere is no price list ${opt('list')}: no file made`);
+    if (opt('rate') && !(rate > 1000 && rate < 100000)) await end(`\n--rate ${opt('rate')} is not so'm for 1 USD: no file made`);
+    for (const x of goods) {
+      const p = price(x, n), som = p && (p.cur === 'UZS' ? p.sum : p.cur === 'USD' && rate ? p.sum * rate : 0);
+      if (p && !som) foreign.add(p.cur);
+      if (som && Math.round(som) > 0) rows.push([(x.ItemName || x.ItemCode).trim(), x.ItemCode, Math.round(som)]); else none.push(x.ItemCode);
+    }
+    if (foreign.size) console.log(`\nSome prices of list ${n} are in ${[...foreign].join(', ')}${foreign.has('USD') ? '. Give the rate: --rate 12000 (so\'m for 1 USD)' : ''}`);
+    // No quantity column: MG would add the pieces to its stock once more. No barcode either: Excel spoils long numbers, MG finds the goods by SKU.
+    if (rows.length) { const file = join(here, 'primus-prices.csv'); writeFileSync(file, `\ufeffname;sku;retail\r\n${rows.map((r) => r.map(cell).join(';')).join('\r\n')}\r\n`); console.log(`\nFile made: ${file}: ${rows.length} goods with a price, ${none.length} without (not in the file)`); }
+    else console.log('\nNo prices to write: no file made');
+    if (none.length) console.log(`  without a price: ${none.slice(0, 40).join(', ')}${none.length > 40 ? ` ... and ${none.length - 40} more` : ''}`);
+  }
   console.log('===== TO HERE =====\n\nNothing was changed in SAP.');
   await request('POST', 'Logout').catch(() => {}); process.exit(0);
 }
