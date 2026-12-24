@@ -66,7 +66,7 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   receipt acts); Render can't reach SAP, so the program runs on the office computer and types nothing twice (`NumAtCard` `MG-<№>`).
   **Returns / swaps / lower price (22.12):** a new MG receipt names the old one → sale still a draft: the program deletes its own untouched
   draft and puts in what the customer kept; added or another month: a draft credit memo; touched by a person: left alone, admin told.
-  A changed `mg-sales-gate.mjs` must be copied to the office computer by hand (it sends `program: 6`; 5 = no returns, 4 = no serial numbers either; raise it with the protocol).
+  A changed `mg-sales-gate.mjs` must be copied to the office computer by hand (it sends `program: 7`; 6 and 5 = no returns, 4 = no serial numbers either; raise it with the protocol).
   **23.12:** a draft in (22.12 20:44) and out after a return (23.12 10:21) proved on the real SAP; small items are **batch** items in SAP (MG has no batches). Bank transfer receipts (`sap_by_hand`) are never sent. 
   **Real invoices + payments (23.12, `finish.py`, accounting agreed; switched on by the owner 23.12: 💵 12:01, 🧾 12:38):** 💵 the payment goes
   in once the invoice is real (accounts in `finish.ACCOUNTS` / `CASH`, must equal MG's; Humo 57202 filled in, MG has none); 🧾 a sale free of serial and batch items becomes real by itself
@@ -74,9 +74,10 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   **Batch + serial numbers (23.12, the owner: «we need to automate it too»; 📦 / 🔢 switched on by the owner 16:51):** office program 5 takes the shop's oldest batch / the serial number the seller
   scanned into MG's note, only if SAP has exactly it in that shop; else a draft, never a guess; proved by what left the stock. `--try-numbers` READY for both on the
   real SAP, 23.12 (their status is empty there; a number sent twice is kept twice); the first real sale of each waits for the owner's ✅. Any change here: run the whole story again against a pretend SAP, every sale made real is a tax event.
-  **Returns, cancelled sales, exchanges (24.12, the owner: «return automatically … faqat Murod aka otmen qila olar ekan MGdan»; `mg_shop/give_back.py`, office program 6, ↩️ on `/mgsotuv`, off until
+  **Returns, cancelled sales, exchanges (24.12, the owner: «return automatically … faqat Murod aka otmen qila olar ekan MGdan»; `mg_shop/give_back.py`, office program 7, ↩️ on `/mgsotuv`, off until
   the owner presses it after `--try-return` READY):** the draft credit memo becomes real, then an outgoing payment; an exchange = two documents, the old goods paid back out of the cash account and that cash into the new sale.
-  Only receipts made by the people ticked there (MG's `cashier_id`), after ↩️, once the sale is real and paid; first return and first exchange each wait for ✅; the number = the one on SAP's invoice, unclear → a draft.
+  Only receipts made by the people ticked there (MG's `cashier_id`), after ↩️, once the sale is real and paid; first return and first exchange each wait for ✅; the number = the one our program sold it with
+  (`mg_gate_finish.chosen`; SAP's lists don't show an invoice's numbers, real SAP 24.12), unclear → a draft.
   An existing real document is never touched; a second credit memo never made. Who may return in MG is set in MG's roles by its owner, not by us.
   **A message for every MG sale (23.12, `mg_shop/sale_news.py`):** OPS Manager → the Garmin manager only (`MG_SALE_NEWS_ROLES`), ~20 s after Pay, once per receipt; apart from the gate (works while ⏸),
   no buyer's name, not in the message budget (`budget.NOT_COUNTED`).

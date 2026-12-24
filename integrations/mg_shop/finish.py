@@ -38,7 +38,8 @@ from typing import Any
 PROGRAM = 3                 # the office program that can make invoices and payments
 NUMBERS_PROGRAM = 4         # ... and give a draft its batch numbers
 SERIAL_PROGRAM = 5          # ... and its serial numbers: SAP leaves their status empty, which 4 took for «not for sale» (seen in the office, 23.12)
-BACK_PROGRAM = 6            # ... and what comes back: a real credit memo and the money given back (give_back.py)
+BACK_PROGRAM = 7            # ... and what comes back: a real credit memo and the money given back (give_back.py). 6 looked for the sold batch or
+                            # serial number on SAP's invoice, and SAP doesn't show it there (its trial in the office, 24.12)
 KINDS = ("batch", "serial")
 NUMBERS_DAYS = 3            # a sale waits this long for SAP to have its number in the shop; then it is a person's
 RESEND_MINUTES = 20         # the office program writes nothing for a job older than 5 minutes, so two never work on one sale
@@ -260,9 +261,12 @@ async def hand_out(conn: Any, numbers: bool = False, program: int = 0) -> list[d
     if not row:
         return []
     needs, places, original = row.pop("needs"), _places(row.pop("shop")), row.pop("original")
-    # numbers: allowed to be used, for this one sale; not known yet = it only looks. original: the sale these goods come back from
-    return [{**row, "pay": due["pay"], "real": due["real"], "numbers": (needs or []) if due["real"] else [], "places": places,
-             **({"original": original} if row["ref"].endswith("-R") else {})}]
+    # numbers: allowed to be used, for this one sale; not known yet = it only looks. original: the sale these goods come back from; sold: the
+    # batch and serial numbers the program gave its invoice. Only of one it made itself and proved to the end: else ``chosen`` was only a look
+    if row["ref"].endswith("-R"):
+        sale = await _one(conn, "SELECT chosen FROM mg_gate_finish WHERE ref = %s AND made_on IS NOT NULL AND state = 'paid'", original)
+        row |= {"original": original, "sold": sale["chosen"] if sale else []}
+    return [{**row, "pay": due["pay"], "real": due["real"], "numbers": (needs or []) if due["real"] else [], "places": places}]
 
 
 def _places(shop: str) -> list[str]:
@@ -309,10 +313,9 @@ async def settle(conn: Any, r: dict[str, Any]) -> str | None:
     if row is None:
         return None
     ref, state, invoice, tell, back = row["ref"], r["state"], r.get("invoice"), [], str(row["ref"]).endswith("-R")
-    # an invoice where we had tried to make one and heard no answer is ours
+    # an invoice where we had tried to make one and heard no answer is ours; which numbers it got is then not known for sure, so none are kept
     if row["made_on"] is None and invoice and (r.get("made") or (row["real_tried"] and row["tries"] > 1)):
-        await conn.execute("UPDATE mg_gate_finish SET made_on = now(), error = NULL, chosen = CASE WHEN %s::text[] = '{}' THEN chosen ELSE %s END WHERE ref = %s",
-                           (r.get("chosen") or [], r.get("chosen") or [], ref))
+        await conn.execute("UPDATE mg_gate_finish SET made_on = now(), error = NULL, chosen = %s WHERE ref = %s", (r.get("chosen") or [], ref))
         await conn.execute("UPDATE mg_gate SET found_as = %s, doc_entry = %s, updated_at = now() WHERE ref = %s AND state = 'landed' AND NOT take_out",
                            ("CreditNotes" if back else "Invoices", invoice, ref))
         row["made_on"] = True
@@ -413,11 +416,13 @@ def number_lines(rows: list[dict[str, Any]]) -> list[str]:
     out = []
     for code, words in NUMBER_WHY.items():
         if rows_ := [r for r in rows if r["error"] == code]:
-            old = code == "old_program"
+            old, back = code == "old_program", {r["ref"].endswith("-R") for r in rows_}
             unknown = [] if old else sorted({x for r in rows_ for x in r["unknown"] or []})[:8]
             out.append(f"• {words}: {_refs(rows_)}" + (f" ({escape(', '.join(unknown))})" if unknown else "") + (
                 ". Қоралама қолди, уни бухгалтер киритади" if code in FINAL else (
-                ". Янги mg-sales-gate.mjs қўйилса" if old else ". SAP'да тўғриланса") + f", дастур {NUMBERS_DAYS} кун ичида ўзи давом этади"))
+                ". Янги mg-sales-gate.mjs қўйилса" if old else ". SAP'да тўғриланса" if code != "no_search" else
+                f". Офисда бир марта {' ва '.join(('--try-numbers', '--try-return')[x] for x in sorted(back))} билан ишга туширилса")
+                + f", дастур {NUMBERS_DAYS} кун ичида ўзи давом этади"))
     return out
 
 

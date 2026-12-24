@@ -5,8 +5,9 @@ aka otmen qila olar ekan MGdan, qolganlar faqat kirita olarkan»; spec 42). Its 
     an exchange:                 the same for the old goods (paid back in cash), then the new ones as any sale (that cash + the difference)
 
 Only while 💵 and 🧾 are on and checked, only for a receipt made after ↩️, only by the people ticked here (MG says who made each receipt),
-only once the sale itself is real and paid in SAP. A batch or serial number is the one that was sold, read from SAP's invoice; not clear which
-→ the draft stays for a person. The first return and the first exchange each wait for ✅. What is due and what came of it is in ``finish.py``.
+only once the sale itself is real and paid in SAP. A batch or serial number is the one the program gave that sale (``chosen``; SAP doesn't show it
+on an invoice); not clear which → the draft stays for a person. The first return and the first exchange each wait for ✅. What is due and what
+came of it is in ``finish.py``.
 """
 
 from __future__ import annotations
@@ -116,6 +117,8 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
 
 def news(by: dict[str, list[dict[str, Any]]]) -> list[str]:
     """What the admin hears once about returns; ``by``: the rows of each code. Receipt numbers and names only."""
+    from integrations.common.translit import name_to_cyrillic
+
     out = []
     if rows := by["first_back"]:
         out.append(f"↩️ Биринчи қайтариш SAP'да: {finish._refs(rows)}. Кредит-нота ҳақиқий, пули чиқди. Бухгалтерия товар, счёт ва суммани текширсин; тўғри бўлса, "
@@ -130,7 +133,7 @@ def news(by: dict[str, list[dict[str, Any]]]) -> list[str]:
         out.append(f"• {finish._refs(rows)}: алмаштиришнинг қайтган томони бухгалтерияда қолди, шунинг учун янги товарнинг фактураси ва тўловини ҳам бухгалтерия киритади")
     for code in finish.TOLD_BACK:
         if rows := [r for r in by[code] if r["ref"].endswith("-R")]:
-            names = sorted({n for r in rows for n in r["names"] or []})
+            names = sorted({name_to_cyrillic(n) if code == "who" else n for r in rows for n in r["names"] or []})  # a person; else ways of paying
             out.append(f"• Қайтаришни бухгалтерия қўлда киритади — {finish.WHY[code]}: {finish._refs(rows)}" + (f" ({escape(', '.join(names))})" if names else ""))
     return out
 

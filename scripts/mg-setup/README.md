@@ -31,8 +31,8 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
    * `node .\mg-sales-gate.mjs --try-numbers --self-signed` (program 5): may this SAP user look up batch and serial numbers? Makes two saved searches
      in SAP (once, they only read) and a few trial drafts (`MG-TRY`), which it deletes. The last line must say READY before the batch and serial number
      switches are turned on; if not, it says what a SAP superuser has to allow.
-   * `node .\mg-sales-gate.mjs --try-return --self-signed` (program 6): looks how colleagues' credit memos and refunds are kept, then tries both as
-     drafts (`MG-TRY`), which it deletes. The last line must say READY before returns (the return switch on `/mgsotuv`) are turned on. No sums and no names in it.
+   * `node .\mg-sales-gate.mjs --try-return --self-signed` (program 7): makes one more saved search (once, it only reads), looks how colleagues' credit
+     memos and refunds are kept, then tries both as drafts (`MG-TRY`), which it deletes, like any trial payment draft an earlier sale has left (`MG-12 P1`). The last line must say READY before returns (the return switch on `/mgsotuv`) are turned on. No sums and no names in it.
    * Goods that come back: the program deletes a draft only if it made it itself and nobody has changed it; a real document never.
 7. **A look at SAP's payments** (`mg-sap-look.mjs`, reads only) - `node .\mg-sap-look.mjs --self-signed` in the `mgmg-sap` folder; copy what it
    prints between the two lines. It shows field names, yes / no and percentages, no sums and no customers.

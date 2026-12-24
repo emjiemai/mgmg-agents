@@ -17923,15 +17923,15 @@ const src = readFileSync(process.argv[2], 'utf8'), part = (a, b) => src.slice(sr
 const lock = new Function(part('let may = {}', 'const request = ') + 'return allowed;')();
 const start = (sap) => new Function('sap', 'stop', 'say', part('let may = {}', 'const request = ') + part('const real = (ref)', 'const words = ') + 'return { complete, allowed };')(sap, () => {}, () => {});
 const line = { ItemCode: 'A', Quantity: 1, WarehouseCode: 'W' }, base = { ref: 'MG-1', lines: [line], card: 'C', total: 1000, pays: [{ account: '50210', side: 'cash', amount: 1000 }], real: true, pay: true };
-const run = async (job = {}, { added = false, serial = false, twist = {}, dollars = false, late = false, draft = {}, inv = {} } = {}) => {
+const run = async (job = {}, { added = false, serial = false, twist = {}, dollars = false, late = false, stray = false, stuck = false, draft = {}, inv = {} } = {}) => {
   const doc = (more) => ({ DocEntry: 7, NumAtCard: 'MG-1', DocObjectCode: 'oInvoices', DocumentStatus: 'bost_Open', Cancelled: 'tNO', CardCode: 'C', DocCurrency: 'UZS', DocTotalFc: 1000, DocTotal: 10, PaidToDateFC: 0, DocDate: '2026-12-23', U_typeDel: '-', U_typeSel: '01', U_typepay: '3', DocumentLines: [line], ...more });
-  const st = { Drafts: added ? [] : [doc(draft)], Invoices: added ? [doc(inv)] : [], IncomingPayments: [], PaymentDrafts: [] }, wrote = []; let n = 10, gate;
+  const st = { Drafts: added ? [] : [doc(draft)], Invoices: added ? [doc(inv)] : [], IncomingPayments: [], PaymentDrafts: stray ? [{ DocEntry: 5, Remarks: 'MG-1 P1' }, { DocEntry: 6, Remarks: 'MG-1' }] : [] }, wrote = []; let n = 10, gate;
   const sap = async (method, path, data) => {
     if (!gate.allowed(method, path)) throw new Error(`locked ${path}`);
     const [, where, key] = /^(\w+)(?:\('?(\w+)'?\))?/.exec(path); if (method !== 'GET') wrote.push(`${method} ${where}`);
     if (where === 'Items') return { status: 200, json: { ManageSerialNumbers: serial ? 'tYES' : 'tNO', ManageBatchNumbers: 'tNO' } };
     if (where.startsWith('DraftsService')) { st.Invoices = [doc(inv)]; st.Drafts = []; return { status: 204, json: null, error: '' }; }
-    if (method === 'DELETE') { st[where] = []; return { status: 204 }; }
+    if (method === 'DELETE') { if (stuck) return { status: 400, error: 'no' }; if (key === '6') throw new Error('a person made it'); st[where] = st[where].filter((d) => d.DocEntry !== Number(key)); return { status: 204 }; }
     if (method === 'GET') { const one = key && st[where].find((d) => d.DocEntry === Number(key)); return key ? { status: one ? 200 : 404, json: one ?? null, error: 'none' } : { status: 200, json: { value: st[where] } }; }
     const k = dollars ? 1 : 100, d = { ...data, DocEntry: ++n, Cancelled: 'tNO', CashSum: data.CashSum / k, CashSumFC: data.CashSum, ...(where === 'IncomingPayments' ? twist : {}) }; st[where].push(d);
     if (where === 'IncomingPayments') st.Invoices[0].PaidToDateFC += data.CashSum; return { status: 201, json: d };
@@ -17958,6 +17958,7 @@ console.log(JSON.stringify({
   both: await run(), payOnly: await run({ real: false }), added: await run({ real: false }, { added: true }), realOnly: await run({ pay: false }), serial: await run({}, { serial: true }), dollars: await run({}, { dollars: true }),
   twisted: await run({}, { twist: { CashAccount: '50211' } }), late: await run({}, { late: true }), sum: await run({}, { draft: { DocTotalFc: 1000.01 } }), own: await run({}, { draft: { U_typeSel: null } }), touched: await run({}, { draft: { DocumentLines: [{ ...line, Quantity: 2 }] } }),
   paid: await run({}, { added: true, inv: { PaidToDateFC: 1000, DocumentStatus: 'bost_Close' } }), partly: await run({}, { added: true, inv: { PaidToDateFC: 400 } }), cancelled: await run({}, { added: true, inv: { Cancelled: 'tYES' } }), rounding: await run({}, { added: true, inv: { DocTotalFc: 999.99 } }),
+  stray: await run({}, { stray: true }), strayPaid: await run({}, { stray: true, added: true, inv: { PaidToDateFC: 1000, DocumentStatus: 'bost_Close' } }), strayOff: await run({ pay: false }, { stray: true }), strayStuck: await run({}, { stray: true, stuck: true }), stuck: await run({}, { stuck: true }),
   twins: await twin([], [7]), twinsReal: await twin([8], []), twinsFirst: await twin([], [], [12]), twinsStay: await twin([], [7], [], true), old: await twin([], [], [], false, 0),
   otherAccount: await run({ pays: [{ account: '51100', side: 'transfer', amount: 1000 }] }), otherSum: await run({ total: 900 }),
 }));
@@ -17978,6 +17979,9 @@ console.log(JSON.stringify({
             ("both on: real invoice, the payment tried as a draft, then entered; locked again after", "both", ["paid", None, f"{make} {pay}"]),
             ("only payments on, accounting has not added it: nothing", "payOnly", ["waiting", None, ""]), ("...added: the payment", "added", ["paid", None, pay]),
             ("only invoices on: no payment", "realOnly", ["real", None, make]), ("a serial number item, SAP does not let the program look: nothing", "serial", ["waiting", "no_search", ""]),
+            ("a trial payment draft was left when the line went down: out first, a person's stays", "stray", ["paid", None, f"DELETE PaymentDrafts {make} {pay}"]), ("...also when accounting has paid it meanwhile", "strayPaid", ["paid", None, "DELETE PaymentDrafts"]),
+            ("...payments are off: not looked for", "strayOff", ["real", None, make]), ("...SAP doesn't delete it: nothing real", "strayStuck", ["throws", None, "DELETE PaymentDrafts"]),
+            ("the trial draft can't be taken out: no real payment beside it", "stuck", ["waiting", None, f"{make} POST PaymentDrafts DELETE PaymentDrafts DELETE PaymentDrafts"]),
             ("SAP takes the sum as dollars: seen on the draft, no payment", "dollars", ["failed", "said", f"{make} POST PaymentDrafts DELETE PaymentDrafts"]),
             ("SAP kept another account: everything stops", "twisted", ["wrong", "said", f"{make} {pay}"]), ("too late (a sale offered again elsewhere): nothing", "late", ["throws", None, ""]),
             ("the draft's total is not what was paid: stays a draft", "sum", ["waiting", "said", ""]), ("the company's own fields are empty: stays a draft", "own", ["waiting", "said", ""]),
@@ -18169,7 +18173,8 @@ def test_mg_returns_1224() -> None:
     """23.12.2026, the owner: «can we make it possible to return automatically … faqat Murod aka otmen qila olar ekan MGdan … qolganlar faqat
     kirita olarkan», «qaytarishda va almashtirishdayam bolishi kerak». One more switch, ↩️ (mg_shop/give_back.py), off. Run end to end on
     23-24.12 against a pretend SAP: 11 groups of cases, over 100 random shop days (lost answers, two office windows, accounting at work), and a
-    local copy of the real MG: a real document of accounting's is never touched, and SAP's money by account ends up as MG's."""
+    local copy of the real MG: a real document of accounting's is never touched, and SAP's money by account ends up as MG's. The trial on the
+    real SAP (24.12): it doesn't show an invoice's batch and serial numbers, so they come from our own record of the sale (office program 7)."""
     print("MG → SAP: returns, cancelled sales, exchanges (24.12.2026)")
     import asyncio
     import json
@@ -18259,14 +18264,45 @@ def test_mg_returns_1224() -> None:
         ok, {"ref": "MG-2-R", "state": "waiting", "why": "original"}, {"ref": "MG-2-R", "state": "waiting", "why": "which", "needs": ["serial"]}, {"ref": "MG-2-R", "state": "by_hand", "why": "credited"},
         {"ref": "MG-2-R", "state": "waiting", "why": "credited"}, {"ref": "MG-2-R", "state": "by_hand", "why": "which"}, {"ref": "MG-2-R", "state": "by_hand", "why": "who"})], [True] * 4 + [False] * 3)
     row = {"error": None, "names": [], "unknown": [], "chosen": []}
-    told = "\n".join(finish.news([{**row, "ref": "MG-2-R", "tell": ["first_back"]}, {**row, "ref": "MG-3", "tell": ["first_swap"]}, {**row, "ref": "MG-4-R", "tell": ["who"], "names": ["Ali <b>"]},
+    told = "\n".join(finish.news([{**row, "ref": "MG-2-R", "tell": ["first_back"]}, {**row, "ref": "MG-3", "tell": ["first_swap"]}, {**row, "ref": "MG-4-R", "tell": ["who"], "names": ["Ali <x>"]}, {**row, "ref": "MG-8-R", "tell": ["account"], "names": ["Paynet"]},
                                   {**row, "ref": "MG-5-R", "tell": ["which"]}, {**row, "ref": "MG-6", "tell": ["swap_left"]}, {**row, "ref": "MG-7-R", "tell": ["credited"]}]))
     check_true("the admin hears: the first return and exchange to look at, who made one that isn't ours, a number that isn't clear, the new goods left too",
-               all(x in told for x in ("↩️ Биринчи қайтариш SAP'да: MG-2-R", "🔄 Биринчи алмаштириш SAP'да: MG-3", "рухсати йўқ одам қилган: MG-4-R (Ali &lt;b&gt;)", "MG-5-R: қайтган товарнинг партия ёки серия",
-                                       "MG-6: алмаштиришнинг қайтган томони", "кредит-нота аллақачон бор: MG-7-R")) and "<b>)" not in told)
+               all(x in told for x in ("↩️ Биринчи қайтариш SAP'да: MG-2-R", "🔄 Биринчи алмаштириш SAP'да: MG-3", "рухсати йўқ одам қилган: MG-4-R (Али &lt;", "MG-8-R (Paynet)", "MG-5-R: қайтган товарнинг партия ёки серия",
+                                       "MG-6: алмаштиришнинг қайтган томони", "кредит-нота аллақачон бор: MG-7-R")) and "Ali" not in told and "(Али <" not in told)
+    missing = [finish.number_lines([{**row, "ref": ref, "error": "no_search"} for ref in refs])[0] for refs in (("MG-9-R",), ("MG-8",), ("MG-8", "MG-9-R"))]
+    check("the numbers can't be looked up: which command to run in the office", [re.findall(r"--try-\w+", x) for x in missing], [["--try-return"], ["--try-numbers"], ["--try-numbers", "--try-return"]])
+
+    class Line:  # what hand_out() and settle() need of a connection
+        def __init__(self, sale: dict | None = None, now: dict | None = None) -> None:
+            self.sale, self.now, self.sql, self.did = sale, now, "", []
+
+        async def execute(self, sql: str, args=()) -> "Line":
+            self.sql = sql
+            self.did.append((sql, args))
+            return self
+
+        async def fetchone(self) -> dict | None:
+            if self.sql == finish.DUE:
+                return {"ref": self.now["ref"], "pay": True, "real": True}
+            return dict(self.now) if "FROM mg_gate g WHERE" in self.sql or "FOR UPDATE OF f" in self.sql else self.sale
+
+    def handed(ref: str, sale: dict | None) -> tuple:
+        conn = Line(sale, {"ref": ref, "total": 1, "pays": [], "needs": ["serial"], "scanned": [], "original": "MG-1", "lines": [], "card": "C", "shop": "Abay"})
+        job = asyncio.run(finish.hand_out(conn, True, finish.BACK_PROGRAM))[0]
+        return job.get("original"), job.get("sold"), [(x[0].split(" WHERE ")[1], x[1]) for x in conn.did if x[0].startswith("SELECT chosen")]
+    proved = ("ref = %s AND made_on IS NOT NULL AND state = 'paid'", ("MG-1",))
+    check("a return is handed out with the numbers its sale was made with — only of a sale the program made itself and proved; the new goods of an exchange without",
+          [handed("MG-2-R", {"chosen": ["W: 3BL1"]}), handed("MG-2-R", None), handed("MG-2", {"chosen": ["W: 3BL1"]})], [("MG-1", ["W: 3BL1"], [proved]), ("MG-1", [], [proved]), (None, None, [])])
+
+    def kept(answer: dict, tries: int = 1) -> list:
+        conn = Line(None, {"ref": "MG-1", "made_on": None, "real_tried": True, "tries": tries, "payments": [], "needs": ["batch"], "original": None, "swap": False, "paid_on": None,
+                           "state": "sending", "real_checked": True, "pay_checked": True, "batch_checked": True, "error": None})
+        asyncio.run(finish.settle(conn, {"ref": "MG-1", "state": "paid", "invoice": 5, "payments": [6], **answer}))
+        return [args[0] for sql, args in conn.did if "made_on = now()" in sql]
+    check("what an invoice was made with is kept; the answer got lost: nothing, not what an earlier look had found", [kept({"made": True, "chosen": ["B: OLD x1"]}), kept({}, 2)], [[["B: OLD x1"]], [[]]])
 
     at = datetime(2026, 12, 24, 9, 0, tzinfo=timezone.utc)
-    sw = {"enabled": True, "started_at": at, "seen_at": at, "program": 6, "numbers": True, "pay_from": at, "pay_checked": True, "real_from": at, "real_checked": True, "batch_from": None, "batch_checked": False,
+    sw = {"enabled": True, "started_at": at, "seen_at": at, "program": finish.BACK_PROGRAM, "numbers": True, "pay_from": at, "pay_checked": True, "real_from": at, "real_checked": True, "batch_from": None, "batch_checked": False,
           "serial_from": None, "serial_checked": False, "back_from": None, "back_checked": False, "swap_checked": False, "back_names": [], "back_by": []}
     keys = lambda x, **n: [b["callback_data"].removeprefix("mgg:") for r in give_back.buttons(x, {**finish.NONE, **n}, "mgg") for b in r]  # noqa: E731
     on = {**sw, "back_from": at, "back_names": ["Murod <x>"], "back_by": ["u1"]}
@@ -18294,7 +18330,7 @@ def test_mg_returns_1224() -> None:
         return why[:11], sum("back_from = now()" in x for x in done)
     old_look = datetime.now(timezone.utc) - timedelta(hours=1)
     check("switched on only with the new office program at work, 💵 and 🧾 on and checked, and somebody ticked", [asyncio.run(press("back", **x)) for x in (
-        {}, {"program": 5}, {"seen_at": old_look}, {"pay_checked": False}, {"real_from": None}, {"real_checked": False}, {"back_by": []}, {"enabled": False})],
+        {}, {"program": finish.BACK_PROGRAM - 1}, {"seen_at": old_look}, {"pay_checked": False}, {"real_from": None}, {"real_checked": False}, {"back_by": []}, {"enabled": False})],
         [("", 1), *[("Офисда янги", 0)] * 2, *[("Аввал 💵 тўл", 0)] * 3, ("Аввал ким қ", 0), ("Аввал дарво", 0)])
     check("...an old ✅ with nothing to look at lifts nothing", [asyncio.run(press(x))[0] for x in ("okback", "okswap")], ["Текширадига"] * 2)
 
@@ -18321,7 +18357,7 @@ def test_mg_returns_1224() -> None:
     schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
     check_true("schema: off until pressed, nobody ticked", "ADD COLUMN IF NOT EXISTS back_from TIMESTAMPTZ;" in schema and "back_by TEXT[] NOT NULL DEFAULT '{}'" in schema)
     check("only its own button turns it on", (len(re.findall(r"back_from = now\(\)", src + gsrc + bsrc)), "back_from = now()" in bsrc), (1, True))
-    check_true("a return waits until its sale is finished, the new goods of an exchange until the old ones are; only for program 6; one of a kind until ✅", all(x in finish.DUE for x in (
+    check_true("a return waits until its sale is finished, the new goods of an exchange until the old ones are; only for the program that can; one of a kind until ✅", all(x in finish.DUE for x in (
         "%(back)s AND f.made_at >= may.back_from", "o.ref = f.original AND o.state IN ('open', 'sending')", "o.ref = f.ref || '-R' AND o.state = 'paid'",
         "CASE WHEN f.swap THEN may.swap_checked ELSE may.back_checked END")) and "program >= BACK_PROGRAM" in src)
     # two faults found on 24.12 before it went out
@@ -18331,8 +18367,12 @@ def test_mg_returns_1224() -> None:
                and "{finish.OURS}" in bsrc)
     check_true("the names stay out of the log", '"people": len(who)' in bsrc)
     trial = js[js.index("if (has('try-return'))"):js.index("if (has('try-numbers'))")]
-    check("--try-return: only its own drafts, all deleted again; nothing real", (sorted(set(re.findall(r"sap\('(?!GET)(\w+)', [`'](\w+)", trial))), "MG-TRY" in trial, re.search(r"SaveDraft|IncomingPayments|SQLQueries|real: true|refund: true", trial)),
-          ([("DELETE", "Drafts"), ("PATCH", "Drafts"), ("POST", "Drafts")], True, None))
+    check("--try-return: only its own drafts, all deleted again, and one saved search; nothing real", (sorted(set(re.findall(r"sap\('(?!GET)(\w+)', [`'](\w+)", trial))), "MG-TRY" in trial, re.search(r"SaveDraft|IncomingPayments|real: true|refund: true", trial)),
+          ([("DELETE", "Drafts"), ("PATCH", "Drafts"), ("POST", "Drafts"), ("POST", "SQLQueries")], True, None))
+    check("...and a trial payment draft an earlier sale left: only one with exactly our mark", re.findall(r"filter\(\(m\) => /(.+?)/\.test", trial), [r"^MG-\d{1,9}(-R)? P\d+$"])
+    known = re.search(r"const KNOWN = \['(\w+)', '[^']*', '([^']*)'\]", js)
+    check("...which only reads, and only the two trials ever make one", (known[1], re.findall(r'"(O\w{3})"', known[2]), known[2].startswith("SELECT ") and not re.search(r"(?i)insert|update|delete|;", known[2]),
+                                                                         [m.start() > js.index("if (has('try-return'))") for m in re.finditer("search: true", js)]), ("MGMG_SOLD_1", ["OSRN"], True, [True, True]))
     if not shutil.which("node"):
         return
     probe = r"""
@@ -18341,23 +18381,26 @@ const src = readFileSync(process.argv[2], 'utf8'), part = (a, b) => src.slice(sr
 const code = part('let may = {}', 'const request = ') + part('const real = (ref)', 'const words = '), DAY = '2026-12-24';
 const lock = (may) => new Function('may', part('const onlyNumbers', 'const request = ') + 'return allowed;')(may);
 const sn = (n) => ({ InternalSerialNumber: `3BL00000${n}`, SystemSerialNumber: n, Quantity: 1 }), bn = (BatchNumber, Quantity) => ({ BatchNumber, Quantity });
-// one sale (MG-1) and what came back of it (MG-2-R). kind: goods without numbers, serial, batch
-const run = async (job = {}, { kind, sold = 1, qty = 1, numbers = [], stock = [], sale = {}, noSale = false, memos = [], memo = {}, added = false, twist = {}, down = false, keep = true } = {}) => {
+// one sale (MG-1) and what came back of it (MG-2-R). kind: goods without numbers, serial, batch. numbers: what was really sold; rec: what our server
+// has kept of it; shows: what SAP's invoice shows (nothing, as the real one); master: every serial number SAP knows of the item
+const text = (x) => (x.BatchNumber ? `${x.BatchNumber} x${x.Quantity}` : x.InternalSerialNumber);
+const run = async (job = {}, { kind, sold = 1, qty = 1, numbers = [], rec = numbers.length ? [`A: ${numbers.map(text).join(', ')}`] : [], shows = [], master = numbers.map((x) => [x.InternalSerialNumber, x.SystemSerialNumber]), noKnown = false, renew = false, stock = [], sale = {}, noSale = false, memos = [], memo = {}, added = false, twist = {}, down = false, keep = true } = {}) => {
   const F = kind === 'serial' ? 'SerialNumbers' : 'BatchNumbers', wrote = [], line = { LineNum: 0, ItemCode: 'A', Quantity: qty, WarehouseCode: 'W' }, total = 1000 * qty;
   const doc = (n, ref, code, q, more) => ({ DocEntry: n, NumAtCard: ref, DocObjectCode: code, DocumentStatus: 'bost_Open', Cancelled: 'tNO', CardCode: 'C', DocCurrency: 'UZS', DocTotalFc: 1000 * q, DocTotal: 10 * q, PaidToDateFC: 0, DocDate: DAY, U_typeDel: '-', U_typeSel: '01', U_typepay: '3', DocumentLines: [{ ...line, Quantity: q }], ...more });
-  const invoice = doc(5, 'MG-1', 'oInvoices', sold, { PaidToDateFC: 1000 * sold, DocumentStatus: 'bost_Close', DocumentLines: [{ ...line, Quantity: sold, ...(kind ? { [F]: numbers } : {}) }], ...sale });
+  const invoice = doc(5, 'MG-1', 'oInvoices', sold, { PaidToDateFC: 1000 * sold, DocumentStatus: 'bost_Close', DocumentLines: [{ ...line, Quantity: sold, ...(kind ? { [F]: shows } : {}) }], ...sale });
   const draft = doc(7, 'MG-2-R', 'oCreditNotes', qty, memo), st = { Invoices: noSale ? [] : [invoice], Drafts: added ? [] : [draft], CreditNotes: [...memos.map((m, i) => doc(20 + i, m.ref ?? null, 'oCreditNotes', m.qty ?? qty, m)), ...(added ? [draft] : [])], VendorPayments: [], PaymentDrafts: [] };
   const inStock = stock.map((x) => ({ ...x })), before = JSON.stringify(invoice); let n = 30, gate;
   const sap = async (method, path, data) => {
     if (!gate.allowed(method, path, data)) throw new Error(`locked ${method} ${path}`);
     const [, where, key] = /^(\w+)(?:\('?(\w+)'?\))?/.exec(path); if (method !== 'GET') wrote.push(`${method} ${where}`);
     if (where === 'Items') return { status: 200, json: { ManageSerialNumbers: kind === 'serial' ? 'tYES' : 'tNO', ManageBatchNumbers: kind === 'batch' ? 'tYES' : 'tNO', SRIAndBatchManageMethod: 'bomm_OnEveryTransaction' } };
+    if (key === 'MGMG_SOLD_1') return noKnown ? { status: 404, json: null, error: 'none' } : { status: 200, json: { value: master.map(([DistNumber, SysNumber]) => ({ DistNumber, SysNumber, MnfSerial: null })) } };
     if (where === 'SQLQueries') return path.includes('/List') ? { status: 200, json: { value: path.includes('-') && path.includes("'-'") ? [] : inStock.filter((x) => x.Quantity > 0) } } : { status: 200, json: { SqlText: gate.SEARCH[key === 'MGMG_BATCHES_1' ? 'batch' : 'serial'][2] } };
-    if (method === 'PATCH') { draft.DocumentLines[0][F] = data.DocumentLines[0][F]; return { status: 204 }; }
+    if (method === 'PATCH') { draft.DocumentLines[0][F] = data.DocumentLines[0][F].map((x) => ({ ...x, ...(renew ? { SystemSerialNumber: 77 } : {}) })); return { status: 204 }; }
     if (where.startsWith('DraftsService')) {
       if (kind && (draft.DocumentLines[0][F] ?? []).reduce((a, x) => a + x.Quantity, 0) !== qty) return { status: 400, error: 'Cannot add row without complete selection of batch/serial numbers' };
-      if (keep) for (const x of draft.DocumentLines[0][F] ?? []) { const sys = x.SystemSerialNumber ?? 90, had = inStock.find((r) => r.SysNumber === sys); if (had) had.Quantity += x.Quantity; else inStock.push({ DistNumber: x.InternalSerialNumber ?? x.BatchNumber, SysNumber: sys, InDate: '20260101', Status: '', Quantity: x.Quantity, CommitQty: 0 }); }
-      st.CreditNotes.push({ ...draft, ...(keep ? {} : { DocumentLines: [{ ...line }] }) }); st.Drafts = []; return { status: 204, json: null, error: '' };
+      if (keep) for (const x of draft.DocumentLines[0][F] ?? []) { const sys = x.SystemSerialNumber ?? 90 + inStock.length, had = inStock.find((r) => (x.BatchNumber ? r.DistNumber === x.BatchNumber : r.SysNumber === sys)); if (had) had.Quantity += x.Quantity; else inStock.push({ DistNumber: x.InternalSerialNumber ?? x.BatchNumber, SysNumber: sys, InDate: '20260101', Status: '', Quantity: x.Quantity, CommitQty: 0 }); }
+      st.CreditNotes.push({ ...draft, ...(kind ? { DocumentLines: [{ ...line, [F]: [] }] } : {}) }); st.Drafts = []; return { status: 204, json: null, error: '' };
     }
     if (method === 'DELETE') { st[where] = st[where].filter((d) => d.DocEntry !== Number(key)); return { status: 204 }; }
     if (method === 'GET') {
@@ -18370,11 +18413,11 @@ const run = async (job = {}, { kind, sold = 1, qty = 1, numbers = [], stock = []
     return { status: 201, json: d };
   };
   gate = new Function('sap', 'stop', 'say', code + 'return { complete, allowed, SEARCH };')(sap, () => {}, () => {});
-  let r; try { r = await gate.complete({ ref: 'MG-2-R', original: 'MG-1', lines: [line], card: 'C', total, pays: [{ account: '50210', side: 'cash', amount: total }], real: true, pay: true, scanned: [], places: ['W'], ...job }); } catch (e) { r = { state: 'throws' }; }
+  let r; try { r = await gate.complete({ ref: 'MG-2-R', original: 'MG-1', lines: [line], card: 'C', total, pays: [{ account: '50210', side: 'cash', amount: total }], real: true, pay: true, scanned: [], places: ['W'], sold: rec, ...job }); } catch (e) { r = { state: 'throws' }; }
   if (JSON.stringify(invoice) !== before || wrote.some((x) => /Invoices|IncomingPayments|CreditNotes/.test(x))) r = { state: 'THE SALE WAS TOUCHED' };
   return [r.state, r.why ?? (r.error ? 'said' : null), (r.chosen ?? []).join(' '), wrote.map((x) => x.replace('DraftsService_SaveDraftToDocument', 'real')).join(' ')];
 };
-const serial = (more, job) => run(job, { kind: 'serial', numbers: [sn(1)], ...more }), batch = (more, job) => run(job, { kind: 'batch', numbers: [bn('OLD', 1)], ...more }), two = { account: '57221', side: 'transfer', amount: 400 };
+const serial = (more, job) => run(job, { kind: 'serial', numbers: [sn(1)], ...more }), batch = (more, job) => run(job, { kind: 'batch', numbers: [bn('OLD', 1)], ...more }), two = { account: '57221', side: 'transfer', amount: 400 }, many = Array.from({ length: 17 }, (_, i) => `3BL0000${10 + i}`);
 console.log(JSON.stringify({
   lock: [[{ refund: true }, 'VendorPayments'], [{ pay: true }, 'VendorPayments'], [{ refund: true }, 'IncomingPayments'], [{ refund: true, real: true }, 'CreditNotes'], [{ refund: true, real: true }, 'Invoices(5)/Cancel']].map(([m, x]) => lock(m)('POST', x) === true),
   plain: await run(), twoWays: await run({ pays: [{ account: '50210', side: 'cash', amount: 600 }, two] }), part: await run({}, { sold: 3 }), more: await run({}, { qty: 2 }),
@@ -18383,7 +18426,10 @@ console.log(JSON.stringify({
   otherSum: await run({}, { memos: [{ ref: 'x', DocTotalFc: 5 }] }), ours: await run({}, { sold: 3, memos: [{ ref: 'MG-9-R' }] }), down: await run({}, { down: true }),
   added: await run({}, { added: true }), addedTwice: await run({}, { added: true, memos: [{ ref: 'x' }] }), paid: await run({}, { added: true, memo: { PaidToDateFC: 1000, DocumentStatus: 'bost_Close' } }), partly: await run({}, { added: true, memo: { PaidToDateFC: 300 } }),
   payOff: await run({ pay: false }), realOff: await run({ real: false }), sum: await run({}, { memo: { DocTotalFc: 1000.4 } }), touched: await run({}, { memo: { DocumentLines: [{ LineNum: 0, ItemCode: 'B', Quantity: 1, WarehouseCode: 'W' }] } }), account: await run({}, { twist: { CashAccount: '50211' } }),
-  watch: await serial(), watchNote: await serial({ sold: 2, numbers: [sn(1), sn(2)] }, { scanned: ['3BL000002'] }), watchWhich: await serial({ sold: 2, numbers: [sn(1), sn(2)] }), watchLeft: await serial({ sold: 2, numbers: [sn(1), sn(2)], stock: [{ DistNumber: '3BL000001', SysNumber: 1, InDate: '20260101', Status: '', Quantity: 1, CommitQty: 0 }] }), watchHidden: await serial({ numbers: [] }),
+  watch: await serial(), watchNote: await serial({ sold: 2, numbers: [sn(1), sn(2)] }, { scanned: ['3BL000002'] }), watchWhich: await serial({ sold: 2, numbers: [sn(1), sn(2)] }), watchLeft: await serial({ sold: 2, numbers: [sn(1), sn(2)], stock: [{ DistNumber: '3BL000001', SysNumber: 1, InDate: '20260101', Status: '', Quantity: 1, CommitQty: 0 }] }), watchHidden: await serial({ rec: [] }),
+  watchShown: await serial({ rec: [], shows: [sn(1)] }), watchBoth: await serial({ shows: [sn(1)] }), watchOther: await serial({ shows: [sn(2)] }), watchHalf: await serial({ sold: 2, numbers: [sn(1), sn(2)], rec: ['A: 3BL000001'] }),
+  watchCut: await serial({ sold: 18, qty: 18, rec: [`A: ${[...many, '3BL0000991X'].join(', ')}`.slice(0, 200)], master: [...many, '3BL0000991X', '3BL0000991'].map((n, i) => [n, i + 1]) }), watchTwin: await serial({ master: [['3BL000001', 1], ['3BL000001', 8]] }), watchGone: await serial({ master: [] }), watchNoSearch: await serial({ noKnown: true }), watchNew: await serial({ renew: true }),
+  cableNoSearch: await batch({ noKnown: true }), cableNeighbour: await batch({ rec: ['B: OLD x1'] }), cableLines: await batch({ sold: 3, qty: 3, numbers: [bn('OLD', 1), bn('NEW', 2)], rec: ['A: OLD x1', 'A: NEW x2'] }), cableOdd: await batch({ numbers: [bn('04.09.26', 1)] }),
   watchLost: await serial({ keep: false }), cable: await batch(), cablePart: await batch({ sold: 3, numbers: [bn('OLD', 3)] }), cableWhich: await batch({ sold: 3, numbers: [bn('OLD', 1), bn('NEW', 2)] }), cableAll: await batch({ sold: 3, qty: 3, numbers: [bn('OLD', 1), bn('NEW', 2)] }),
   noOriginal: await run({ original: undefined }), wrongOriginal: await run({ original: 'MG-1-R' }),
 }));
@@ -18407,11 +18453,17 @@ console.log(JSON.stringify({
             ("💵 not allowed now: no money", "payOff", ["real", None, "", "POST real"]), ("not to be made real now: waits", "realOff", ["waiting", None, "", ""]),
             ("the draft's sum is not what was given back: a draft", "sum", ["waiting", "said", "", ""]), ("a person changed the draft: left alone", "touched", ["waiting", None, "", ""]),
             ("SAP kept another account: everything stops", "account", ["wrong", "said", "", f"POST real {out}"]),
-            ("a watch: its number is read from the sale's invoice", "watch", ["paid", None, "A: 3BL000001", f"PATCH Drafts POST real {out}"]), ("...two were sold: the one scanned at the return", "watchNote", ["paid", None, "A: 3BL000002", f"PATCH Drafts POST real {out}"]),
+            ("a watch: the number our program sold it with, SAP shows none", "watch", ["paid", None, "A: 3BL000001", f"PATCH Drafts POST real {out}"]), ("...two were sold: the one scanned at the return", "watchNote", ["paid", None, "A: 3BL000002", f"PATCH Drafts POST real {out}"]),
             ("...not scanned: a draft, no guess", "watchWhich", ["waiting", "which", "", ""]), ("...one of the two is back already: the other", "watchLeft", ["paid", None, "A: 3BL000002", f"PATCH Drafts POST real {out}"]),
-            ("...SAP's invoice shows no number: a draft", "watchHidden", ["waiting", "which", "", ""]), ("...it is not in stock again afterwards: everything stops", "watchLost", ["wrong", "said", "A: 3BL000001", "PATCH Drafts POST real"]),
+            ("...accounting made the invoice and SAP shows no number: a draft", "watchHidden", ["waiting", "which", "", ""]),
+            ("...SAP does show it: that one", "watchShown", ["paid", None, "A: 3BL000001", f"PATCH Drafts POST real {out}"]), ("...both, the same", "watchBoth", ["paid", None, "A: 3BL000001", f"PATCH Drafts POST real {out}"]),
+            ("...SAP names another than our record: a draft", "watchOther", ["waiting", "which", "", ""]), ("...our record has one of two: a draft", "watchHalf", ["waiting", "which", "", ""]), ("...or was cut off, and what is left of the last number is another watch's: a draft", "watchCut", ["waiting", "which", "", ""]),
+            ("...SAP knows two with this number: a draft", "watchTwin", ["waiting", "which", "", ""]), ("...or none: a draft", "watchGone", ["waiting", "which", "", ""]), ("...it can't be looked up: waits", "watchNoSearch", ["waiting", "no_search", "", ""]),
+            ("...SAP keeps it on the draft as a new number: nothing real", "watchNew", ["waiting", "said", "", "PATCH Drafts"]), ("...it is not in stock again afterwards: everything stops", "watchLost", ["wrong", "said", "A: 3BL000001", "PATCH Drafts POST real"]),
             ("a cable: the batch it was sold from", "cable", ["paid", None, "A: OLD x1", f"PATCH Drafts POST real {out}"]), ("...one of three from one batch", "cablePart", ["paid", None, "A: OLD x1", f"PATCH Drafts POST real {out}"]),
-            ("...sold from two batches, a part back: a draft", "cableWhich", ["waiting", "which", "", ""]), ("...all of it back: both batches", "cableAll", ["paid", None, "A: OLD x1, NEW x2", f"PATCH Drafts POST real {out}"]),
+            ("...sold from two batches, a part back: a draft", "cableWhich", ["waiting", "which", "", ""]), ("...needs no list of serial numbers", "cableNoSearch", ["paid", None, "A: OLD x1", f"PATCH Drafts POST real {out}"]), ("...the record is of other goods: a draft", "cableNeighbour", ["waiting", "which", "", ""]),
+            ("...sold on two lines", "cableLines", ["paid", None, "A: OLD x1, NEW x2", f"PATCH Drafts POST real {out}"]), ("...a batch named like a date, as in the real SAP", "cableOdd", ["paid", None, "A: 04.09.26 x1", f"PATCH Drafts POST real {out}"]),
+            ("...all of it back: both batches", "cableAll", ["paid", None, "A: OLD x1, NEW x2", f"PATCH Drafts POST real {out}"]),
             ("our server names no sale: refused", "noOriginal", ["failed", "said", "", ""]), ("...or not a sale", "wrongOriginal", ["failed", "said", "", ""])):
         check(f"...{name}", got.get(key), want)
 
@@ -18486,7 +18538,7 @@ def test_mg_gate_returns_1222() -> None:
     js = script.read_text(encoding="utf-8")
     check("office program: it says which one it is", (re.findall(r"take: true, program: (\d+), numbers: able \}", js), finish.BACK_PROGRAM > finish.SERIAL_PROGRAM > finish.NUMBERS_PROGRAM > finish.PROGRAM > gate.PROGRAM),
           ([str(finish.BACK_PROGRAM)], True))
-    check("...only drafts are ever deleted", re.findall(r"'DELETE', ([^,)]+)", js), ["`Drafts(${mine}", "`Drafts(${drafts[0]}", "`PaymentDrafts(${d.DocEntry}", "`PaymentDrafts(${n}"]
+    check("...only drafts are ever deleted", re.findall(r"'DELETE', ([^,)]+)", js), ["`Drafts(${mine}", "`Drafts(${drafts[0]}", "`PaymentDrafts(${n}", "`PaymentDrafts(${n}"]
           + ["`Drafts(${n}"] * 4)  # the last four: the two trials' own (MG-TRY)
     bank, card = {"sap_by_hand": 1}, {"sap_by_hand": 0}
     check("paid by bank transfer (23.12): accounting enters it and what comes back from it; goods back from a sale we sent stay ours",

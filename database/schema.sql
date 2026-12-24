@@ -2382,7 +2382,7 @@ ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS needs TEXT[];               
 ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS ready BOOLEAN NOT NULL DEFAULT FALSE;  -- the numbers were there at its last look
 ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS scanned TEXT[] NOT NULL DEFAULT '{}';  -- the parts of MG's note with a digit in them; emptied once the sale is done
 ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS unknown TEXT[] NOT NULL DEFAULT '{}';  -- scanned, but SAP does not have it in this shop
-ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS chosen TEXT[] NOT NULL DEFAULT '{}';   -- «item: batch or serial number» found for it; with made_on: what the invoice was made with
+ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS chosen TEXT[] NOT NULL DEFAULT '{}';   -- «item: batch or serial number» found for it; with made_on: what the invoice was made with, so a return brings the same back
 -- Returns, cancelled sales and exchanges (23.12, mg_shop/give_back.py). One switch, off (NULL); only receipts made by the ticked people.
 ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS back_from TIMESTAMPTZ;
 ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS back_checked BOOLEAN NOT NULL DEFAULT FALSE;  -- a person has looked at the first return
