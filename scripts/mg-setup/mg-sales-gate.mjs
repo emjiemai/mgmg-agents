@@ -8,13 +8,17 @@
 //   --try-payment = shows how SAP keeps a payment in so'm: two payment DRAFTS are made, read and deleted at once, then stop
 //   --try-numbers = run it once, before batch and serial number items: makes two saved searches in SAP (they only read), shows whether this
 //                   user may use them, and tries the numbers on a few DRAFTS that it deletes again, then stop
+//   --try-return  = run it once, before returns: looks how SAP keeps your colleagues' credit memos and money given back, tries both as DRAFTS
+//                   that it deletes again, then stop
 //
 // What it puts into SAP: a DRAFT of an A/R invoice or of an A/R credit memo. A draft moves no stock and no accounting; a person in
 // accounting opens it in SAP, checks it and presses Add. It never adds a customer or a product. Nothing about VAT is set.
-// Two more things, each only while its own switch is on (Admin Bot: /mgsotuv), only for the one sale our server names, one at a time:
+// Three more things, each only while its own switch is on (Admin Bot: /mgsotuv), only for the one sale our server names, one at a time:
 //   - its draft becomes the real invoice. Batch and serial number items only while their own switches are on: the draft gets the oldest batch
 //     in that shop's warehouse, or the serial number the seller scanned into MG's note, if SAP has exactly that one there. It never guesses;
 //   - the customer's payment is entered for an invoice that is real already. The first of each kind in a run is tried as a payment draft.
+//   - goods that came back from a sale that is real and paid in SAP: the draft of the credit memo becomes real, with the batch or serial number
+//     SAP's invoice shows for that sale, and the money given back is entered for it. The invoice itself is never touched.
 // Everything real is read back from SAP; the first thing that is not as expected switches them all off.
 // Before each draft SAP is searched for the same receipt number, so one receipt never becomes two documents.
 // Goods that come back in MG: while that sale is still a draft in SAP, exactly as this program made it, the draft is deleted and a new one
@@ -54,7 +58,7 @@ const cookies = new Map();
 let may = {};
 const onlyNumbers = (b) => Object.keys(b ?? {}).join() === 'DocumentLines' && b.DocumentLines.length > 0 && b.DocumentLines.every((l) => Number.isInteger(l.LineNum) && Object.keys(l).length === 2 && (Array.isArray(l.BatchNumbers) || Array.isArray(l.SerialNumbers)));
 const allowed = (method, path, body) => method === 'GET' || (method === 'POST' && ['Login', 'Logout', 'Drafts', 'PaymentDrafts'].includes(path)) || (method === 'DELETE' && /^(Payment)?Drafts\(\d+\)$/.test(path))
-  || (method === 'POST' && ((may.real === true && path === 'DraftsService_SaveDraftToDocument') || (may.pay === true && path === 'IncomingPayments') || (may.search === true && path === 'SQLQueries')))
+  || (method === 'POST' && ((may.real === true && path === 'DraftsService_SaveDraftToDocument') || (may.pay === true && path === 'IncomingPayments') || (may.refund === true && path === 'VendorPayments') || (may.search === true && path === 'SQLQueries')))
   || (method === 'PATCH' && Number.isInteger(may.numbers) && path === `Drafts(${may.numbers})` && onlyNumbers(body));
 const request = (method, path, body, version) => new Promise((done, fail) => {
   if (!allowed(method, path, body)) return fail(new Error(`not allowed: ${method} ${path}`));
@@ -148,17 +152,20 @@ const work = async (doc, till) => {
 };
 
 // ---- A real invoice, a payment (mg_shop/finish.py decides which sale and what of it)
-const cents = (x) => Math.round(Number(x ?? 0) * 100), late = (till) => { if (Date.now() > till) throw new Error('this sale took too long, it is looked at again later'); };
+const cents = (x) => Math.round(Number(x ?? 0) * 100), settled = (d) => Math.abs(cents(d.PaidToDateFC)), late = (till) => { if (Date.now() > till) throw new Error('this sale took too long, it is looked at again later'); };
 const marked = async (where, mark) => { // our payments carry the receipt number and their own in Remarks: MG-12 P1
   const r = await sap('GET', `${where}?$select=DocEntry,Remarks,Cancelled&$filter=${encodeURIComponent(`Remarks eq '${mark}'`)}`);
   if (r.status !== 200 || !Array.isArray(r.json?.value)) throw new Error(`SAP could not be searched (${where}): ${r.error || r.status}`);
   return r.json.value.filter((d) => d.Remarks === mark);
 };
 const show = async (where, n) => { const r = await sap('GET', `${where}(${n})`); if (r.status !== 200 || r.json?.DocEntry == null) throw new Error(`SAP could not show ${where} ${n}: ${r.error || r.status}`); return r.json; };
-const money = (mark, { account, side, amount }, card, day, invoice) => ({
+// A sale's invoice and the money taken for it; the credit memo of what came back and the money given back.
+const SALE = { ref: /^MG-\d{1,9}$/, real: 'Invoices', kind: 'invoice', name: 'invoice', pays: 'IncomingPayments', object: 'bopot_IncomingPayments', type: 'it_Invoice' };
+const BACK = { ref: /^MG-\d{1,9}-R$/, real: 'CreditNotes', kind: 'credit_note', name: 'credit memo', pays: 'VendorPayments', object: 'bopot_OutgoingPayments', type: 'it_CredItnote' };
+const money = (mark, { account, side, amount }, card, day, invoice, of = SALE) => ({
   DocType: 'rCustomer', CardCode: card, DocDate: day, TaxDate: day, DueDate: day, DocCurrency: 'UZS', Remarks: mark,
   ...(side === 'cash' ? { CashAccount: account, CashSum: amount } : { TransferAccount: account, TransferSum: amount, TransferDate: day }),
-  ...(invoice ? { PaymentInvoices: [{ DocEntry: invoice, InvoiceType: 'it_Invoice', AppliedFC: amount }] } : {}),
+  ...(invoice ? { PaymentInvoices: [{ DocEntry: invoice, InvoiceType: of.type, AppliedFC: amount }] } : {}),
 });
 // How SAP kept a payment, against what was sent. Colleagues' payments read so (looked at 23.12): the sum in the company's dollars, the cash
 // sum and the invoice's part in so'm too. usd = what it should be in dollars. '' = right.
@@ -170,24 +177,23 @@ const amiss = (d, body, side, usd, near = 0.001) => {
   if (cents(d[other])) return `it has a ${other} too`;
   if (!(Math.abs(Number(d[sum]) - usd) <= Math.max(0.02, usd * near))) return `its ${sum} is ${Number((Number(d[sum]) / usd).toPrecision(4))} times what it should be`;
   if (side === 'cash' && cents(d.CashSumFC) !== want) return `its CashSumFC is ${Number((cents(d.CashSumFC) / want).toPrecision(4))} times what it should be`;
-  if (body.PaymentInvoices && (parts.length !== 1 || parts[0].DocEntry !== body.PaymentInvoices[0].DocEntry || cents(parts[0].AppliedFC) !== want)) return 'it is not on the invoice with the whole sum';
+  if (body.PaymentInvoices && (parts.length !== 1 || parts[0].DocEntry !== body.PaymentInvoices[0].DocEntry || (parts[0].InvoiceType ?? body.PaymentInvoices[0].InvoiceType) !== body.PaymentInvoices[0].InvoiceType || cents(parts[0].AppliedFC) !== want)) return 'it is not on the document with the whole sum';
   return '';
 };
 const tried = new Set();
-const trial = async (body, side, usd, near) => { // the same payment as a payment draft: made, read, found by its mark, deleted. '' = SAP keeps it as it should
-  if (tried.has(side)) return '';
+const trial = async (body, side, usd, near, of = SALE) => { // the same payment as a payment draft: made, read, found by its mark, deleted. '' = SAP keeps it as it should
+  if (tried.has(of.kind + side)) return '';
   const clear = async () => { for (const d of await marked('PaymentDrafts', body.Remarks)) await sap('DELETE', `PaymentDrafts(${d.DocEntry})`); }; // ours, from a trial whose answer was lost
   await clear();
-  let r; try { r = await sap('POST', 'PaymentDrafts', { DocObjectCode: 'bopot_IncomingPayments', ...body }); } catch (e) { await clear().catch(() => {}); throw e; }
+  let r; try { r = await sap('POST', 'PaymentDrafts', { DocObjectCode: of.object, ...body }); } catch (e) { await clear().catch(() => {}); throw e; }
   const n = r.json?.DocEntry;
   if (r.status !== 201 || n == null) { if (r.status >= 500) throw new Error(`SAP: ${r.error || r.status}`); return `the trial payment draft was refused: ${r.error}`; }
   let bad = '';
-  try { bad = amiss(await show('PaymentDrafts', n), body, side, usd, near); if (bad) bad = `on trial, as a draft: ${bad}`; else if (!(await marked('PaymentDrafts', body.Remarks)).some((d) => d.DocEntry === n)) bad = 'on trial: a payment cannot be found by its Remarks'; } finally {
-    await sap('DELETE', `PaymentDrafts(${n})`).catch(() => {});
-    const still = await sap('GET', `PaymentDrafts(${n})`).catch(() => ({ status: 0 }));
+  try { const kept = await show('PaymentDrafts', n); bad = kept.DocObjectCode != null && kept.DocObjectCode !== of.object ? `SAP made it a ${kept.DocObjectCode}` : amiss(kept, body, side, usd, near); if (bad) bad = `on trial, as a draft: ${bad}`; else if (!(await marked('PaymentDrafts', body.Remarks)).some((d) => d.DocEntry === n)) bad = 'on trial: a payment cannot be found by its Remarks'; } finally {
+    let still; for (let i = 0; i < 2 && still?.status !== 404; i++) { await sap('DELETE', `PaymentDrafts(${n})`).catch(() => {}); still = await sap('GET', `PaymentDrafts(${n})`).catch(() => ({ status: 0 })); }
     if (still.status !== 404) say(`the trial payment draft ${n} may still be in SAP: please delete it there (Payment Drafts Report)`);
   }
-  if (!bad) tried.add(side);
+  if (!bad) tried.add(of.kind + side);
   return bad;
 };
 const OWN = ['U_typeDel', 'U_typeSel', 'U_typepay']; // the company's own fields: filled on every invoice of the shops
@@ -272,10 +278,25 @@ const choose = async ({ scanned = [], places = [], lines }, wanted) => { // want
   return { picked, move, chosen: picked.map((l) => `${l.item}: ${l.numbers.map((x) => x.number + (l.kind === 'batch' ? ` x${x.qty}` : '')).join(', ')}`.slice(0, 200)) };
 };
 const FIELD = { batch: 'BatchNumbers', serial: 'SerialNumbers' };
+// Goods that came back: their numbers are the ones they were sold with, as SAP's invoice of that sale shows them. Never a guess.
+const soldWith = async ({ scanned = [], lines }, wanted, sale) => { // like choose()
+  const picked = [];
+  for (const l of wanted) {
+    const of = sale.DocumentLines.filter((x) => x.ItemCode === l.item).flatMap((x) => (x[FIELD[l.kind]] ?? []).map((n) => ({ item: l.item, number: String((l.kind === 'batch' ? n.BatchNumber : n.InternalSerialNumber) ?? ''), other: String(n.ManufacturerSerialNumber ?? ''), sys: n.SystemSerialNumber, qty: l.kind === 'batch' ? thou(Number(n.Quantity)) : 1 }))).filter((n) => n.number && n.qty > 0);
+    const now = await inStock(l.kind, l.item, l.whs), had = (n) => now.find((r) => (l.kind === 'batch' ? r.number === n.number : r.sys === n.sys))?.has ?? 0, sum = (list) => thou(list.reduce((n, x) => n + x.qty, 0)); let numbers = [];
+    if (l.kind === 'batch') { const names = new Set(of.map((n) => n.number)); if (names.size === 1 && sum(of) >= l.qty) numbers = [{ ...of[0], qty: l.qty }]; else if (names.size === of.length && sum(of) === l.qty) numbers = of; } else {
+      const out = of.filter((n) => Number.isInteger(n.sys) && !had(n)); // not one that is back already
+      numbers = out.length === l.qty ? out : scan(scanned, out, lines.map((x) => x.ItemCode)).hits;
+    }
+    if (sum(numbers) !== l.qty || new Set(numbers.map((n) => n.number)).size !== numbers.length) return { why: 'which', unknown: [] };
+    picked.push({ ...l, from: l.whs, numbers: numbers.map((n) => ({ ...n, had: had(n) })) });
+  }
+  return { picked, move: {}, chosen: picked.map((l) => `${l.item}: ${l.numbers.map((x) => x.number + (l.kind === 'batch' ? ` x${x.qty}` : '')).join(', ')}`.slice(0, 200)) };
+};
 const asSap = (l) => ({ LineNum: l.line, [FIELD[l.kind]]: l.numbers.map((x) => (l.kind === 'batch' ? { BatchNumber: x.number, Quantity: x.qty } : { InternalSerialNumber: x.number, SystemSerialNumber: x.sys, Quantity: 1 })) });
 const shown = (doc, l) => (doc.DocumentLines.find((x) => x.LineNum === l.line)?.[FIELD[l.kind]] ?? []).map((x) => (l.kind === 'batch' ? x.BatchNumber && `${x.BatchNumber}|${thou(Number(x.Quantity))}` : x.InternalSerialNumber)).filter(Boolean).sort().join('; '); // SAP does not always show them
 const own = (l) => l.numbers.map((x) => (l.kind === 'batch' ? `${x.number}|${x.qty}` : x.number)).sort().join('; ');
-const give = async (job, n, kinds, unfit, till) => { // the draft gets its numbers. -> { picked }, or { no: why it stays a draft }
+const give = async (job, n, kinds, unfit, till, sale) => { // the draft gets its numbers. -> { picked }, or { no: why it stays a draft }
   const needs = [...new Set(kinds.values())].sort(), no = (more) => ({ no: { needs, ...more } }), person = (error) => no({ person: true, ...(error ? { error } : {}) });
   if (!(await searchable())) return no({ why: 'no_search' });
   const { json: d, version } = await read('Drafts', n), bad = unfit(d); if (bad) return { no: bad };
@@ -286,10 +307,10 @@ const give = async (job, n, kinds, unfit, till) => { // the draft gets its numbe
   }
   const wanted = d.DocumentLines.filter((l) => kinds.has(l.ItemCode)).map((l) => ({ line: l.LineNum, item: l.ItemCode, whs: l.WarehouseCode, qty: thou(Number(l.Quantity)), kind: kinds.get(l.ItemCode) }));
   if (d.DocumentLines.length !== job.lines.length || d.DocumentLines.some((l) => l.InventoryQuantity != null && thou(Number(l.InventoryQuantity)) !== thou(Number(l.Quantity))) || wanted.some((l) => !Number.isInteger(l.line) || (l.kind === 'serial' && !Number.isInteger(l.qty)))) return person('its quantities are not in pieces');
-  const { why, unknown, picked, move, chosen } = await choose(job, wanted);
+  const { why, unknown, picked, move, chosen } = await (sale ? soldWith(job, wanted, sale) : choose(job, wanted));
   if (why) return no({ why, unknown: unknown.slice(0, 20).map((x) => x.slice(0, 60)) });
   if (Object.keys(move).length) return no({ ready: true, chosen, move }); // our server makes the draft again, with that warehouse
-  if (needs.some((k) => !(job.numbers ?? []).includes(k))) return no({ ready: true, chosen }); // it was only to look
+  if (!sale && needs.some((k) => !(job.numbers ?? []).includes(k))) return no({ ready: true, chosen }); // it was only to look
   if (picked.some((l) => shown(d, l) !== own(l))) {
     if (picked.some((l) => shown(d, l))) return person('the draft has other numbers already');
     late(till);
@@ -311,11 +332,46 @@ const astray = async (picked, inv) => { // did exactly the chosen numbers go out
   return '';
 };
 
-const turn = async (job, drafts, till) => { // our draft -> the real invoice. { done } or why it stays a draft for a person
+const home = async (picked, doc) => { // are exactly the sold numbers back in stock? '' = yes
+  for (const l of picked) {
+    if (shown(doc, l) && shown(doc, l) !== own(l)) return `the credit memo has other ${l.kind} numbers than the sale (${l.item})`;
+    if (l.kind === 'batch' && shown(doc, l)) continue; // somebody may have bought a piece of that batch a second ago
+    const now = new Map((await inStock(l.kind, l.item, l.whs)).map((r) => [l.kind === 'batch' ? r.number : r.sys, r.has]));
+    for (const x of l.numbers) if ((now.get(l.kind === 'batch' ? x.number : x.sys) ?? 0) < x.had + x.qty - 0.0005) return `${l.kind} number ${x.number} (${l.item}) is not back in stock after the credit memo`;
+  }
+  return '';
+};
+const count = (lines) => { const q = {}; for (const l of lines ?? []) q[l.ItemCode] = thou((q[l.ItemCode] ?? 0) + Number(l.Quantity)); return q; };
+const live = (d) => d.Cancelled !== 'tYES' && (d.CancelStatus ?? 'csNo') === 'csNo';
+const memosSince = async (card, day) => { // every credit memo of that customer from that day on
+  const all = [];
+  for (let page = [0]; page.length;) {
+    if (all.length > 400) throw new Error('too many credit memos to look through');
+    const r = await sap('GET', `CreditNotes?$orderby=DocEntry&$top=20&$skip=${all.length}&$filter=${encodeURIComponent(`CardCode eq '${card.replace(/'/g, "''")}' and DocDate ge '${day}'`)}`); page = r.json?.value;
+    if (r.status !== 200 || !Array.isArray(page)) throw new Error(`SAP could not be searched (CreditNotes): ${r.error || r.status}`);
+    all.push(...page);
+  }
+  return all.filter((d) => String(d.DocDate).slice(0, 10) >= day);
+};
+// May these goods be taken back by the program? -> { sale: SAP's invoice of the sale } or { no: why not }
+const soldAs = async ({ original, card, lines, total, ref }) => {
+  const found = await search('Invoices', original); if (!found.length) return { no: { state: 'waiting', why: 'original' } };
+  const sale = (await read('Invoices', found[0])).json, had = count(sale.DocumentLines), day = String(sale.DocDate).slice(0, 10);
+  if (found.length > 1 || !live(sale) || sale.CardCode !== card || sale.DocCurrency !== 'UZS' || Object.entries(count(lines)).some(([item, n]) => n > (had[item] ?? 0)) || total > Number(sale.DocTotalFc) + 1) return { no: { state: 'by_hand', why: 'changed' } };
+  if (sale.PaidToDateFC == null || settled(sale) !== cents(sale.DocTotalFc)) return { no: { state: 'waiting', why: 'original' } };
+  for (const d of await memosSince(card, day)) { // has accounting entered this return already?
+    if (d.NumAtCard === ref || !live(d)) continue;
+    if ((d.DocumentLines ?? []).some((l) => String(l.BaseType) === '13' && l.BaseEntry === sale.DocEntry)) return { no: { state: 'by_hand', why: 'credited' } };
+    if (!/^MG-\d+-R$/.test(d.NumAtCard ?? '') && cents(d.DocTotalFc) === cents(total) && goods(d.DocumentLines, ['ItemCode']) === goods(lines, ['ItemCode'])) return { no: { state: 'by_hand', why: 'credited' } };
+  }
+  return { sale };
+};
+
+const turn = async (job, drafts, till, of, sale) => { // our draft -> the real document. { done } or why it stays a draft for a person
   const { ref, lines, card, total } = job, left = (error) => ({ person: true, ...(error ? { error } : {}) });
   const unfit = (d) => { // null = it is ours, as it was made
-    if (drafts.length > 1 || d.DocumentStatus !== 'bost_Open' || d.NumAtCard !== ref || !KINDS.invoice.includes(String(d.DocObjectCode)) || d.CardCode !== card || goods(d.DocumentLines) !== goods(lines)) return left(); // a person is at work on it
-    if (d.DocCurrency !== 'UZS' || cents(d.DocTotalFc) !== cents(total)) return left('the total of the draft is not what the customer paid');
+    if (drafts.length > 1 || d.DocumentStatus !== 'bost_Open' || d.NumAtCard !== ref || !KINDS[of.kind].includes(String(d.DocObjectCode)) || d.CardCode !== card || goods(d.DocumentLines) !== goods(lines)) return left(); // a person is at work on it
+    if (d.DocCurrency !== 'UZS' || cents(d.DocTotalFc) !== cents(total)) return left(sale ? 'the total of the draft is not what the customer got back' : 'the total of the draft is not what the customer paid');
     const empty = OWN.filter((f) => d[f] == null || d[f] === ''); return empty.length ? left(`empty in the draft: ${empty.join(', ')}`) : null;
   };
   const no = unfit(await show('Drafts', drafts[0])); if (no) return no;
@@ -327,60 +383,61 @@ const turn = async (job, drafts, till) => { // our draft -> the real invoice. { 
     if ((s === 'tYES') === (b === 'tYES')) return left(); // SAP doesn't say which
     kinds.set(code, s === 'tYES' ? 'serial' : 'batch');
   }
-  if (kinds.size) { given = await give(job, drafts[0], kinds, unfit, till); if (given.no) return given.no; }
+  if (kinds.size) { given = await give(job, drafts[0], kinds, unfit, till, sale); if (given.no) return given.no; }
   late(till);
   let r; try { r = await sap('POST', 'DraftsService_SaveDraftToDocument', { Document: { DocEntry: String(drafts[0]) } }); } catch (e) { r = { status: 0, error: e.message }; }
-  if ((await search('Invoices', ref)).length) return { done: true, ...given }; // what counts is what is in SAP now
+  if ((await search(of.real, ref)).length) return { done: true, ...given }; // what counts is what is in SAP now
   if (!r.status || r.status >= 500) throw new Error(`SAP: ${r.error || r.status}`);
-  return { ...(kinds.size ? { needs: [...new Set(kinds.values())].sort(), ready: true, chosen: given.chosen } : {}), ...(r.status < 300 ? { state: 'wrong', error: 'SAP says the invoice is made, but there is none with this number' } : left(r.error.slice(0, 300) || String(r.status))) };
+  return { ...(kinds.size ? { needs: [...new Set(kinds.values())].sort(), ready: true, chosen: given.chosen } : {}), ...(r.status < 300 ? { state: 'wrong', error: `SAP says the ${of.name} is made, but there is none with this number` } : left(r.error.slice(0, 300) || String(r.status))) };
 };
 const complete = async (job, till = Date.now() + 300000) => {
-  const { ref, lines, card, total, pays, real: makeReal, pay } = job, seen = {}, say2 = (state, more) => ({ ref, state, ...seen, ...more }), whole = (n) => Number.isInteger(n) && n > 0;
-  if (!/^MG-\d{1,9}$/.test(ref) || !card || !lines?.length || !whole(total) || !pays?.length || pays.some((p) => !whole(p.amount) || p.side !== (/^50\d{3}$/.test(p.account) ? 'cash' : /^57\d{3}$/.test(p.account) ? 'transfer' : '-')) || pays.reduce((n, p) => n + p.amount, 0) !== total) return say2('failed', { error: 'the sale from our server is not complete' });
-  may = { real: makeReal === true, pay: pay === true }; let picked;
+  const { ref, lines, card, total, pays, real: makeReal, pay } = job, of = BACK.ref.test(ref) ? BACK : SALE, back = of === BACK, seen = {}, say2 = (state, more) => ({ ref, state, ...seen, ...more }), whole = (n) => Number.isInteger(n) && n > 0;
+  if (!of.ref.test(ref) || (back && !SALE.ref.test(job.original ?? '')) || !card || !lines?.length || !whole(total) || !pays?.length || pays.some((p) => !whole(p.amount) || p.side !== (/^50\d{3}$/.test(p.account) ? 'cash' : /^57\d{3}$/.test(p.account) ? 'transfer' : '-')) || pays.reduce((n, p) => n + p.amount, 0) !== total) return say2('failed', { error: 'the sale from our server is not complete' });
+  may = { real: makeReal === true, pay: pay === true && !back, refund: pay === true && back }; let picked;
   try {
-    let found = await search('Invoices', ref);
+    let found = await search(of.real, ref);
     if (!found.length) {
       const drafts = await search('Drafts', ref);
       if (drafts.length && !may.real) return say2('waiting'); // accounting has not added it yet
-      if (drafts.length) { const t = await turn(job, drafts, till); if (!t.done) return say2('waiting', t); seen.made = true; picked = t.picked; if (picked) seen.chosen = t.chosen; }
-      found = await search('Invoices', ref);
+      if (drafts.length) { const { sale, no } = back ? await soldAs(job) : {}; if (no) return say2(no.state, { why: no.why }); const t = await turn(job, drafts, till, of, sale); if (!t.done) return say2('waiting', t); seen.made = true; picked = t.picked; if (picked) seen.chosen = t.chosen; }
+      found = await search(of.real, ref);
       if (!found.length) return say2('by_hand', { why: 'missing' });
     }
     seen.invoice = found[0];
-    const inv = (await read('Invoices', found[0])).json;
-    const same = found.length === 1 && inv.Cancelled !== 'tYES' && (inv.CancelStatus ?? 'csNo') === 'csNo' && inv.CardCode === card && inv.DocCurrency === 'UZS' && goods(inv.DocumentLines, ['ItemCode']) === goods(lines, ['ItemCode']), off = cents(inv.DocTotalFc) - cents(total), right = same && off === 0;
+    const inv = (await read(of.real, found[0])).json;
+    const same = found.length === 1 && live(inv) && inv.CardCode === card && inv.DocCurrency === 'UZS' && goods(inv.DocumentLines, ['ItemCode']) === goods(lines, ['ItemCode']), off = cents(inv.DocTotalFc) - cents(total), right = same && off === 0;
     if (same && off && Math.abs(off) < 100) return say2('by_hand', { why: 'rounding' }); // 3 pieces for 1000: 999.99
-    if (!right) return seen.made ? say2('wrong', { error: 'the invoice made from the draft is not the same sale' }) : say2('by_hand', { why: 'changed' });
-    if (picked) { const bad = await astray(picked, inv); if (bad) return say2('wrong', { error: bad.slice(0, 300) }); }
-    if (!may.pay) return say2(seen.made ? 'real' : 'waiting');
+    if (!right) return seen.made ? say2('wrong', { error: `the ${of.name} made from the draft is not the same goods and sum` }) : say2('by_hand', { why: 'changed' });
+    if (picked) { const bad = await (back ? home : astray)(picked, inv); if (bad) return say2('wrong', { error: bad.slice(0, 300) }); }
+    if (!may.pay && !may.refund) return say2(seen.made ? 'real' : 'waiting');
     if (inv.PaidToDateFC == null || !(Number(inv.DocTotal) > 0)) throw new Error('SAP does not say what is paid');
-    const marks = pays.map((_, i) => `${ref} P${i + 1}`), have = []; for (const m of marks) have.push(await marked('IncomingPayments', m));
-    const ours = pays.reduce((n, p, i) => n + (have[i].length ? cents(p.amount) : 0), 0), before = cents(inv.PaidToDateFC);
+    const marks = pays.map((_, i) => `${ref} P${i + 1}`), have = []; for (const m of marks) have.push(await marked(of.pays, m));
+    const ours = pays.reduce((n, p, i) => n + (have[i].length ? cents(p.amount) : 0), 0), before = settled(inv);
     if (have.some((h) => h.length > 1 || h.some((d) => d.Cancelled === 'tYES'))) return say2('by_hand', { why: 'partly' });
     if (!ours && before === cents(total)) return say2('paid', { by_person: true }); // accounting was faster
     if (before !== ours || (inv.DocumentStatus !== 'bost_Open' && ours !== cents(total))) return say2('by_hand', { why: 'partly' });
     seen.payments = have.flat().map((d) => d.DocEntry);
+    if (back && !seen.made) { const { no } = await soldAs(job); if (no) return say2(no.state, { why: no.why }); } // a person has made the credit memo real
     for (const [i, p] of pays.entries()) {
       if (have[i].length) continue;
-      const body = money(marks[i], p, card, String(inv.DocDate).slice(0, 10), found[0]), usd = Number(inv.DocTotal) * p.amount / total;
-      const bad = await trial(body, p.side, usd); if (bad) return say2('failed', { error: bad.slice(0, 300) });
+      const body = money(marks[i], p, card, String(inv.DocDate).slice(0, 10), found[0], of), usd = Number(inv.DocTotal) * p.amount / total;
+      const bad = await trial(body, p.side, usd, undefined, of); if (bad) return say2('failed', { error: bad.slice(0, 300) });
       late(till);
-      let r; try { r = await sap('POST', 'IncomingPayments', body); } catch (e) { r = { status: 0, error: e.message }; }
-      const now = await marked('IncomingPayments', marks[i]); // what counts is what is in SAP now
+      let r; try { r = await sap('POST', of.pays, body); } catch (e) { r = { status: 0, error: e.message }; }
+      const now = await marked(of.pays, marks[i]); // what counts is what is in SAP now
       if (!now.length && (!r.status || r.status >= 500)) throw new Error(`SAP: ${r.error || r.status}`);
       if (!now.length && r.status >= 300) return say2('failed', { error: (r.error || String(r.status)).slice(0, 300) });
       if (now.length !== 1) return say2('wrong', { error: now.length ? `two payments ${marks[i]} are in SAP` : `SAP says the payment ${marks[i]} is in, but it cannot be found` });
       seen.payments.push(now[0].DocEntry);
-      const off = amiss(await show('IncomingPayments', now[0].DocEntry), body, p.side, usd); if (off) return say2('wrong', { error: `payment ${marks[i]} (${now[0].DocEntry}): ${off}` });
+      const off = amiss(await show(of.pays, now[0].DocEntry), body, p.side, usd); if (off) return say2('wrong', { error: `payment ${marks[i]} (${now[0].DocEntry}): ${off}` });
     }
-    const after = (await read('Invoices', found[0])).json;
-    return cents(after.PaidToDateFC) === cents(total) ? say2('paid') : say2('wrong', { error: 'after the payment SAP does not show the invoice as paid' });
+    const after = (await read(of.real, found[0])).json;
+    return settled(after) === cents(total) ? say2('paid') : say2('wrong', { error: `after the payment SAP does not show the ${of.name} as paid` });
   } catch (e) { if (seen.made) { say(`${ref}: ${e.message}`); return say2('waiting'); } throw e; } finally { may = {}; }
 };
-const WHY = { no_number: 'no serial number in the note, or not one for each piece', count: 'the scanned numbers do not fit the goods', unknown_number: 'the scanned number is not in this shop in SAP, or it is reserved there', places: 'the numbers are in two warehouses', no_batch: 'not enough of it in the batches of this shop', no_search: 'numbers cannot be looked up, run it once with --try-numbers' };
+const WHY = { no_number: 'no serial number in the note, or not one for each piece', count: 'the scanned numbers do not fit the goods', unknown_number: 'the scanned number is not in this shop in SAP, or it is reserved there', places: 'the numbers are in two warehouses', no_batch: 'not enough of it in the batches of this shop', no_search: 'numbers cannot be looked up, run it once with --try-numbers', which: 'which of the sold numbers came back is not clear', original: 'its sale is not a real, paid invoice in SAP yet' };
 const numbers = (r) => (r.why ? `stays a draft: ${WHY[r.why]}${r.unknown?.length ? ` (${r.unknown.join(', ')})` : ''}` : r.move ? `the goods are in another warehouse of the shop (${Object.entries(r.move).map((x) => x.join(' in ')).join(', ')}): the draft is made again` : `SAP has its numbers: ${r.chosen?.join('; ')}`);
-const outcome = (r) => [r.made ? `the real invoice ${r.invoice} is made.${r.chosen ? ` Numbers: ${r.chosen.join('; ')}.` : ''}` : '', { paid: r.by_person ? 'accounting has entered the payment already' : `paid, payment ${r.payments?.join(', ')}`, real: '', waiting: r.error ? `stays a draft for accounting: ${r.error}` : r.person ? 'stays a draft for accounting' : r.needs ? numbers(r) : '', by_hand: `the payment is left to accounting (${r.why})`, failed: `not done: ${r.error}`, wrong: `STOPPED, the switches are off now: ${r.error}` }[r.state]].filter(Boolean).join(' ');
+const outcome = (r) => [r.made ? `the real ${r.ref.endsWith('-R') ? BACK.name : SALE.name} ${r.invoice} is made.${r.chosen ? ` Numbers: ${r.chosen.join('; ')}.` : ''}` : '', { paid: r.by_person ? 'accounting has entered the payment already' : `${r.ref.endsWith('-R') ? 'the money is given back' : 'paid'}, payment ${r.payments?.join(', ')}`, real: '', waiting: r.error ? `stays a draft for accounting: ${r.error}` : r.why === 'original' ? WHY.original : r.person && !r.why ? 'stays a draft for accounting' : r.needs ? numbers(r) : '', by_hand: `the payment is left to accounting (${r.why})`, failed: `not done: ${r.error}`, wrong: `STOPPED, the switches are off now: ${r.error}` }[r.state]].filter(Boolean).join(' ');
 
 const words = (r, out) => ({ // out: why it had to come out of SAP, '' = it did not
   landed: r.found_as === 'draft' ? `draft ${r.doc_entry} is in SAP` : !out ? `was already in SAP (${r.found_as} ${r.doc_entry})`
@@ -399,7 +456,7 @@ const api = async (body) => {
   return j;
 };
 
-console.log(`\nMG sales -> SAP (program 5, 23.12.2026)\nSAP: ${SAP}, company ${COMPANY}\nOur server: ${API}`);
+console.log(`\nMG sales -> SAP (program 6, 24.12.2026)\nSAP: ${SAP}, company ${COMPANY}\nOur server: ${API}`);
 try { await request('GET', ''); } catch (e) {
   if (/self.signed|certificate|CERT/i.test(`${e.code} ${e.message}`)) stop('the SAP server uses its own certificate. If that address is your SAP server, run it again with --self-signed');
   stop(`the SAP Service Layer does not answer at ${SAP} (${e.code || e.message})`);
@@ -415,7 +472,7 @@ const end = async (code = 0) => { if (ending) return; ending = true; await reque
 
 if (has('check')) {
   for (const where of ['Drafts', 'Invoices', 'CreditNotes']) { const r = await sap('GET', `${where}?$select=DocEntry,NumAtCard&$filter=${encodeURIComponent("NumAtCard eq 'MG-0'")}`).catch((e) => ({ status: 0, error: e.message })); console.log(r.status === 200 ? `  ok    this user may read ${where}` : `  NO    ${where}: ${r.error}`); }
-  for (const where of ['IncomingPayments', 'PaymentDrafts']) console.log(await marked(where, 'MG-0 P1').then(() => `  ok    this user may read ${where}`, (e) => `  NO    ${e.message}`));
+  for (const where of ['IncomingPayments', 'VendorPayments', 'PaymentDrafts']) console.log(await marked(where, 'MG-0 P1').then(() => `  ok    this user may read ${where}`, (e) => `  NO    ${e.message}`));
   console.log(await searchable() ? '  ok    this user may look batch and serial numbers up' : '  not yet: batch and serial numbers (run it once with --try-numbers)');
   console.log('\nCheck finished. Nothing was put into SAP.'); await end();
 }
@@ -431,6 +488,82 @@ if (has('try-payment')) {
   }
   const left = []; for (const side of ['transfer', 'cash']) left.push(...(await marked('PaymentDrafts', `MG-TRY ${side}`).catch(() => [{ DocEntry: '?' }])).map((d) => d.DocEntry));
   console.log(left.length ? `  STILL IN SAP, please delete there: payment draft ${left.join(', ')}` : '  the trial drafts are deleted, nothing is left in SAP');
+  console.log('===== TO HERE ====='); await end();
+}
+
+if (has('try-return')) {
+  console.log('\nLooks how SAP keeps credit memos and money given back, then tries both as DRAFTS, which it deletes again. Nothing real is made.\n===== COPY FROM HERE =====');
+  const line = (m) => console.log(`  ${m}`), good = {}, day = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10), refs = ['MG-TRY back', 'MG-TRY batch', 'MG-TRY serial'], marks = [];
+  const tally = (list) => { const n = new Map(); for (const x of list) n.set(x, (n.get(x) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([x, k]) => `${x} x${k}`).join(', ') || 'none'; };
+  const last = async (where, filter, top = 20, skip = 0) => { const r = await sap('GET', `${where}?$orderby=${encodeURIComponent('DocEntry desc')}&$top=${top}&$skip=${skip}&$filter=${encodeURIComponent(filter)}`); if (r.status !== 200 || !Array.isArray(r.json?.value)) throw new Error(`${where}: ${r.error || r.status}`); return r.json.value; };
+  const sign = (x) => (Number(x) > 0 ? '+' : Number(x) < 0 ? '-' : '0'), CARD = "DocCurrency eq 'UZS' and Cancelled eq 'tNO'";
+  let memo = null, inv = null;
+  try {
+    const memos = await last('CreditNotes', CARD);
+    line(`credit memos of your colleagues, the last ${memos.length} in so'm: made from ${tally(memos.map((d) => ((d.DocumentLines ?? []).some((l) => String(l.BaseType) === '13') ? 'an invoice' : 'nothing')))}; ${tally(memos.map((d) => `${String(d.DocumentStatus).replace('bost_', '')}, given back ${settled(d) === 0 ? 'nothing' : settled(d) === cents(d.DocTotalFc) ? 'all' : 'a part'}`))}`);
+    line(`   the company's own fields on them: ${tally(memos.map((d) => { const no = OWN.filter((f) => d[f] == null || d[f] === ''); return no.length ? `empty ${no.join(' ')}` : 'all filled'; }))}`);
+    memo = memos.find((d) => d.DocumentStatus === 'bost_Open' && settled(d) === 0 && live(d) && Number(d.DocTotal) > 0);
+    const outs = await last('VendorPayments', "DocType eq 'rCustomer' and Cancelled eq 'tNO'");
+    line(`money given back to customers, the last ${outs.length}: ${tally(outs.map((d) => `${d.DocCurrency}, ${Number(d.CashSum) ? 'cash' : 'transfer'}, ${(d.PaymentInvoices ?? []).map((p) => `${p.InvoiceType} ${sign(p.AppliedFC)}/${sign(p.SumApplied)}`).join(' & ') || 'on no document'}`))}`);
+  } catch (e) { line(`could not look: ${e.message}`); }
+  try { // a credit memo draft for one piece of what the shops sold lately: goods without numbers, a batch, a serial number
+    const want = { back: '', batch: '', serial: '' }, cards = new Map();
+    for (let skip = 0; skip < 300 && Object.values(want).some((x) => !x); skip += 20) {
+      const docs = await last('Invoices', CARD, 20, skip);
+      for (const d of docs) for (const l of d.DocumentLines ?? []) {
+        if (first.places?.length && !first.places.includes(l.WarehouseCode)) continue; inv ||= d;
+        if (!cards.has(l.ItemCode)) { const i = await sap('GET', `Items('${encodeURIComponent(l.ItemCode.replace(/'/g, "''"))}')?$select=ItemCode,ManageSerialNumbers,ManageBatchNumbers`); if (i.status !== 200) throw new Error(`SAP could not show an item card: ${i.error || i.status}`); cards.set(l.ItemCode, i.json); }
+        const c = cards.get(l.ItemCode), kind = c.ManageSerialNumbers === 'tYES' ? 'serial' : c.ManageBatchNumbers === 'tYES' ? 'batch' : 'back'; if (!want[kind] && Number(l.Quantity) >= 1) want[kind] = { d, l };
+      }
+      if (docs.length < 20) break;
+    }
+    for (const [kind, got] of Object.entries(want)) {
+      const name = kind === 'back' ? 'goods without numbers' : `${kind} goods`; let n = null; if (!got) { line(`${name}: none sold lately, nothing to try with`); continue; }
+      const { d, l } = got;
+      if (!(await searchable()) && kind !== 'back') { line(`${name}: numbers cannot be looked up, run --try-numbers first`); continue; }
+      try {
+        const made = await sap('POST', 'Drafts', { DocObjectCode: '14', CardCode: d.CardCode, DocDate: day, DocDueDate: day, TaxDate: day, DocCurrency: 'UZS', NumAtCard: `MG-TRY ${kind}`, Comments: 'MG trial, deleted at once', DocumentLines: [{ ItemCode: l.ItemCode, Quantity: 1, PriceAfterVAT: 1000, WarehouseCode: l.WarehouseCode }] });
+        n = made.json?.DocEntry; if (made.status !== 201 || n == null) { line(`${name}: the trial credit memo draft was refused: ${made.error}`); continue; }
+        const { json: draft, version } = await read('Drafts', n), empty = OWN.filter((f) => draft[f] == null || draft[f] === ''), told = [KINDS.credit_note.includes(String(draft.DocObjectCode)) ? 'a credit memo draft' : `SAP MADE IT ${draft.DocObjectCode}`, cents(draft.DocTotalFc) === 100000 ? 'its total is right' : 'ITS TOTAL IS OTHER', empty.length ? `EMPTY: ${empty.join(', ')}` : 'own fields filled'];
+        let right = !empty.length && cents(draft.DocTotalFc) === 100000 && KINDS.credit_note.includes(String(draft.DocObjectCode));
+        if (kind !== 'back') {
+          const sold = (l[FIELD[kind]] ?? [])[0]; told.push(sold ? 'the invoice shows its numbers' : 'THE INVOICE DOES NOT SHOW ITS NUMBERS');
+          if (!sold) right = false; else {
+            const one = { kind, item: l.ItemCode, line: draft.DocumentLines[0].LineNum, numbers: [{ number: String(sold.BatchNumber ?? sold.InternalSerialNumber), sys: sold.SystemSerialNumber, qty: 1 }] }; may = { numbers: n }; let r;
+            try { r = await sap('PATCH', `Drafts(${n})`, { DocumentLines: [asSap(one)] }, version); } finally { may = {}; }
+            const now = r.status < 300 ? (await read('Drafts', n)).json : null; told.push(!now ? `THE NUMBER WAS REFUSED: ${r.error}` : shown(now, one) === own(one) ? 'takes the number, SAP shows it' : shown(now, one) ? 'SAP SHOWS ANOTHER NUMBER' : 'takes the number, SAP does not show it');
+            if (!now || (shown(now, one) && shown(now, one) !== own(one)) || cents(now.DocTotalFc) !== 100000) right = false;
+          }
+        }
+        line(`${name}: ${told.join('; ')}`); good[kind] = right;
+      } catch (e) { line(`${name}: ${e.message}. Run this once more`); } finally { if (n != null) await sap('DELETE', `Drafts(${n})`).catch(() => {}); }
+    }
+  } catch (e) { line(`stopped: ${e.message}`); }
+  if (inv) { // what every return is looked up with first
+    const from = String(inv.DocDate).slice(0, 10), n = await memosSince(inv.CardCode, from).then((x) => x.length, (e) => e.message);
+    line(`credit memos of one customer since ${from}: ${typeof n === 'number' ? `can be searched (${n})` : `CANNOT BE SEARCHED: ${n}`}`); good.search = typeof n === 'number';
+  }
+  const rate = inv && Number(inv.DocTotal) / Number(inv.DocTotalFc); // so'm -> dollars, of a late invoice
+  if (!(rate > 0)) line('money given back: no invoice to take the rate from');
+  else {
+    for (const [side, account] of [['cash', '50210'], ['transfer', '57221']]) {
+      const mark = `MG-TRY out ${side}`; marks.push(mark);
+      const bad = await trial(money(mark, { account, side, amount: 100000 }, inv.CardCode, day, undefined, BACK), side, 100000 * rate, 0.05, BACK).catch((e) => e.message); tried.clear();
+      line(`money given back, ${side} ${account}: ${bad || 'RIGHT'}`); good[side] = !bad;
+    }
+    if (!memo) line('on a credit memo: there is no open one in so\'m to try with; the first real one is tried as a draft before its money goes out');
+    else {
+      const mark = 'MG-TRY out memo', total = Number(memo.DocTotalFc); marks.push(mark);
+      const bad = await trial(money(mark, { account: '50210', side: 'cash', amount: total }, memo.CardCode, day, memo.DocEntry, BACK), 'cash', Number(memo.DocTotal), 0.05, BACK).catch((e) => e.message); tried.clear();
+      line(`on an open credit memo of your colleagues, as a draft: ${bad || 'RIGHT, the whole sum is on it'}`); good.memo = !bad;
+    }
+  }
+  const left = [];
+  for (const m of marks) for (const d of await marked('PaymentDrafts', m).catch(() => [{ DocEntry: '?' }])) left.push(`payment draft ${d.DocEntry}`);
+  for (const ref of refs) for (const n of await search('Drafts', ref).catch(() => ['?'])) { if (n !== '?') await sap('DELETE', `Drafts(${n})`).catch(() => {}); if (n === '?' || (await search('Drafts', ref).catch(() => ['?'])).length) left.push(`draft ${n}`); }
+  line(left.length ? `STILL IN SAP, please delete there: ${left.join(', ')}` : 'no trial draft is left in SAP');
+  const no = ['search', 'back', 'cash', 'transfer', ...['batch', 'serial', 'memo'].filter((k) => k in good)].filter((k) => !good[k]);
+  line(no.length ? `NOT READY: ${no.join(', ')}` : 'READY');
   console.log('===== TO HERE ====='); await end();
 }
 
@@ -502,7 +635,7 @@ const round = async () => {
   await report(); // what an earlier round could not tell
   for (;;) {
     const till = Date.now() + 300000; // nothing is written for a job older than that: our server offers it again after 10 minutes (a payment: 20)
-    const { docs, enabled, finish = [] } = await api({ take: true, program: 5, numbers: able });
+    const { docs, enabled, finish = [] } = await api({ take: true, program: 6, numbers: able });
     if (!enabled) return 'the gate is off (Admin Bot: /mgsotuv)';
     if (!docs.length && !finish.length) return '';
     for (const doc of docs) {

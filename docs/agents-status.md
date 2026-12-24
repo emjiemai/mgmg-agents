@@ -136,6 +136,7 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
+- 2026-12-24: MG → SAP gate — returns, cancelled sales and exchanges by themselves (`give_back.py`, office program 6, spec 42), ↩️ off; waits for the new program + `--try-return` READY in the office, MG's roles, accounting's yes. Not yet run against the real SAP.
 - 2026-12-23 (7): a message for every MG sale / return → the Garmin manager (OPS Manager Bot, `mg_shop/sale_news.py`, spec 42); on from its deploy.
 - 2026-12-23 (6): MG → SAP gate — office program 5: serial numbers have no status in SAP (program 4 took that for «not for sale»); 📦 / 🔢 switched on by the owner; program 5 runs, `--try-numbers` READY; waits for the first real cable and watch (spec 42).
 - 2026-12-23 (5): MG → SAP gate — batch numbers (oldest first) and scanned serial numbers built (`finish.py`, office program 4), switches 📦 / 🔢 off; waits for the new program + `--try-numbers` in the office and accounting's yes (spec 42).

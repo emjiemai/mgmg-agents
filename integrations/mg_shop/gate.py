@@ -116,10 +116,10 @@ def _sums(receipt: dict[str, Any], sign: int) -> str:
                      if float(p.get("amount") or 0) * sign > 0)
 
 
-def remarks(receipt: dict[str, Any], base: str, about: str = "") -> str:
+def remarks(receipt: dict[str, Any], base: str, about: str = "", goods: str = "sale") -> str:
     """What accounting needs beside the lines: how it was paid, and what MG knows that SAP has no field for."""
     parts = [base] + ([about] if about else [])
-    if numbers := finish.serials(receipt.get("comment")):  # what the seller scanned: accounting picks the same one if the draft is left to it
+    if numbers := finish.serials(finish.note(receipt, goods)):  # what the seller scanned: accounting picks the same one if the draft is left to it
         parts.append("S/N " + ", ".join(numbers))
     if paid := _sums(receipt, 1):
         parts.append("тўлов: " + paid)
@@ -145,7 +145,7 @@ def sap_draft(d: sap_drafts.Draft, receipt: dict[str, Any], original: dict[str, 
         about = f"№{original['number']} чекда" + ("н қайтди" if d.kind == "credit_note" else "ги товар ўрнига")
         if d.kind == "invoice" and (paid := _sums(original, 1)):
             about += f" (унда тўлов: {paid})"
-    return {"DocObjectCode": OBJECT_CODES[d.kind], **d.payload, "Comments": remarks(receipt, str(d.payload["Comments"]), about)}
+    return {"DocObjectCode": OBJECT_CODES[d.kind], **d.payload, "Comments": remarks(receipt, str(d.payload["Comments"]), about, "return" if d.kind == "credit_note" else "sale")}
 
 
 def came_back(receipt: dict[str, Any]) -> dict[str, Any]:
@@ -181,7 +181,7 @@ async def switch() -> dict[str, Any] | None:
     from integrations.common.db import fetch_one
 
     return await fetch_one("SELECT enabled, started_at, seen_at, stop, stop_names, silent_told, program, numbers, pay_from, pay_checked, "
-                           "real_from, real_checked, batch_from, batch_checked, serial_from, serial_checked FROM mg_gate_switch")
+                           "real_from, real_checked, batch_from, batch_checked, serial_from, serial_checked, back_from, back_checked, swap_checked, back_names FROM mg_gate_switch")
 
 
 async def _stop_reason(mg: MgShopClient) -> tuple[str | None, list[str]]:
@@ -344,6 +344,7 @@ async def _keep(receipt: dict[str, Any], original: dict[str, Any] | None, produc
                     await _take_out(conn, sale, original, receipt, d, body, products, mapping, res)
                 else:
                     await _put(conn, receipt, d, body, "held" if d.blocks else "waiting", d.blocks, res)
+                await finish.plan(conn, body["NumAtCard"], receipt, [], "back")
 
 
 async def _one(conn: Any, sql: str, *args: Any) -> dict[str, Any] | None:
@@ -449,7 +450,7 @@ async def exchange(body: dict[str, Any]) -> dict[str, Any]:
             if not docs and program >= finish.PROGRAM:  # drafts first; under the lock taken on mg_gate_switch above
                 try:
                     async with conn.transaction():  # whatever goes wrong here, the drafts go on
-                        jobs = await finish.hand_out(conn, sw["numbers"])
+                        jobs = await finish.hand_out(conn, sw["numbers"], program)
                 except Exception as exc:  # noqa: BLE001
                     log.error("mg gate: the next invoice / payment could not be chosen: {}", type(exc).__name__)
         left = await _one(conn, "SELECT count(*) AS n FROM mg_gate WHERE state = 'waiting'")
@@ -514,6 +515,8 @@ async def _settle(conn: Any, r: dict[str, Any]) -> str | None:
     if row["kind"] == "invoice":
         await conn.execute("UPDATE mg_gate SET state = CASE WHEN NOT %s THEN 'void' WHEN blocks = '{}'::jsonb THEN 'waiting' ELSE 'held' END, "
                            "updated_at = now() WHERE original = %s AND state = 'linked'", (credit, ref))
+        if credit:
+            await finish.reopen(conn, ref)
     return state
 
 
@@ -678,7 +681,7 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
             return re.sub(r"<[^>]+>", "", _stop_line(stop, names))[:190]
     if target == "new":
         await execute("INSERT INTO mg_gate_switch (id, enabled, set_by) VALUES (TRUE, TRUE, %s) ON CONFLICT (id) DO UPDATE SET "
-                      "enabled = TRUE, started_at = now(), pay_from = NULL, real_from = NULL, batch_from = NULL, serial_from = NULL, "
+                      "enabled = TRUE, started_at = now(), pay_from = NULL, real_from = NULL, batch_from = NULL, serial_from = NULL, back_from = NULL, "
                       "stop = NULL, stop_names = '{}', silent_told = FALSE, "
                       "set_by = EXCLUDED.set_by, set_at = now()", (by,))
     elif target == "on":
@@ -689,7 +692,7 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
         await execute("UPDATE mg_gate SET state = 'waiting', tries = 0, error = NULL, in_sap = FALSE, updated_at = now() WHERE state = 'failed'")
         await execute("UPDATE mg_gate_finish SET state = 'open', tries = 0, error = NULL, next_at = now(), updated_at = now() WHERE state = 'failed'")
     else:
-        await execute("UPDATE mg_gate_switch SET enabled = FALSE, pay_from = NULL, real_from = NULL, batch_from = NULL, serial_from = NULL, "
+        await execute("UPDATE mg_gate_switch SET enabled = FALSE, pay_from = NULL, real_from = NULL, batch_from = NULL, serial_from = NULL, back_from = NULL, "
                       "set_by = %s, set_at = now()", (by,))
     await log_action(agent=AGENT, action=f"switch_{target}", target_system="postgres", status="success", run_id=run_id,
                      mode="write", payload={})

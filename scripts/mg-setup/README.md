@@ -17,7 +17,7 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
    eats tax"). To take it out: on the computer that runs the SAP push, in the `mgmg-sap` folder,
    `node .\mg-test-item.mjs --remove --self-signed`; it asks for the code, a SAP Business One user and YES.
 6. **Sales MG -> SAP** (`mg-sales-gate.mjs`) - a sale in MG becomes a DRAFT in SAP; accounting opens it (Document Drafts), sets the VAT
-   and serial numbers and presses Add. No products and nothing about VAT come from us; real invoices, payments, batch and serial numbers only
+   and serial numbers and presses Add. No products and nothing about VAT come from us; real invoices, payments, batch and serial numbers, returns only
    while their own switches are on (`/mgsotuv`, each off until pressed; spec 42).
    * Render, `mgmg-api`: `MG_SAP_CARD_CODE` = SAP's code of the walk-in customer.
    * Copy the file into the `mgmg-sap` folder on the office computer (beside `gateway` and `push`), then in that folder
@@ -31,6 +31,8 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
    * `node .\mg-sales-gate.mjs --try-numbers --self-signed` (program 5): may this SAP user look up batch and serial numbers? Makes two saved searches
      in SAP (once, they only read) and a few trial drafts (`MG-TRY`), which it deletes. The last line must say READY before the batch and serial number
      switches are turned on; if not, it says what a SAP superuser has to allow.
+   * `node .\mg-sales-gate.mjs --try-return --self-signed` (program 6): looks how colleagues' credit memos and refunds are kept, then tries both as
+     drafts (`MG-TRY`), which it deletes. The last line must say READY before returns (the return switch on `/mgsotuv`) are turned on. No sums and no names in it.
    * Goods that come back: the program deletes a draft only if it made it itself and nobody has changed it; a real document never.
 7. **A look at SAP's payments** (`mg-sap-look.mjs`, reads only) - `node .\mg-sap-look.mjs --self-signed` in the `mgmg-sap` folder; copy what it
    prints between the two lines. It shows field names, yes / no and percentages, no sums and no customers.

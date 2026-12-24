@@ -2383,3 +2383,11 @@ ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS ready BOOLEAN NOT NULL DEFAU
 ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS scanned TEXT[] NOT NULL DEFAULT '{}';  -- the parts of MG's note with a digit in them; emptied once the sale is done
 ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS unknown TEXT[] NOT NULL DEFAULT '{}';  -- scanned, but SAP does not have it in this shop
 ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS chosen TEXT[] NOT NULL DEFAULT '{}';   -- «item: batch or serial number» found for it; with made_on: what the invoice was made with
+-- Returns, cancelled sales and exchanges (23.12, mg_shop/give_back.py). One switch, off (NULL); only receipts made by the ticked people.
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS back_from TIMESTAMPTZ;
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS back_checked BOOLEAN NOT NULL DEFAULT FALSE;  -- a person has looked at the first return
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS swap_checked BOOLEAN NOT NULL DEFAULT FALSE;  -- ... at the first exchange
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS back_by TEXT[] NOT NULL DEFAULT '{}';         -- MG's user ids
+ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS back_names TEXT[] NOT NULL DEFAULT '{}';      -- their names, in the same order
+ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS original TEXT;                         -- goods came back: the sale they come from; MG-12-R itself, and MG-12 too when it is an exchange
+ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS swap BOOLEAN NOT NULL DEFAULT FALSE;   -- one half of an exchange

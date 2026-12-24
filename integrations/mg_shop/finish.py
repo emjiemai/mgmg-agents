@@ -38,6 +38,7 @@ from typing import Any
 PROGRAM = 3                 # the office program that can make invoices and payments
 NUMBERS_PROGRAM = 4         # ... and give a draft its batch numbers
 SERIAL_PROGRAM = 5          # ... and its serial numbers: SAP leaves their status empty, which 4 took for «not for sale» (seen in the office, 23.12)
+BACK_PROGRAM = 6            # ... and what comes back: a real credit memo and the money given back (give_back.py)
 KINDS = ("batch", "serial")
 NUMBERS_DAYS = 3            # a sale waits this long for SAP to have its number in the shop; then it is a person's
 RESEND_MINUTES = 20         # the office program writes nothing for a job older than 5 minutes, so two never work on one sale
@@ -62,8 +63,12 @@ WHY = {
     "partly": "фактурага SAP'да қўлда бошқача тўлов киритилган",
     "rounding": "SAP'даги жами тўловдан тийинларга фарқ қилади (яхлитлаш)",
     "missing": "SAP'да бу рақамли қоралама ҳам, фактура ҳам йўқ",
+    "who": "қайтаришга рухсати йўқ одам қилган",
+    "before": "сотувнинг ўзи SAP'га шу дарвоза орқали кирмаган",
+    "credited": "SAP'да бу сотув учун кредит-нота аллақачон бор",
 }
 TOLD = ("account", "changed", "partly", "rounding", "missing")  # the rest is ordinary: only counted on /mgsotuv
+TOLD_BACK = tuple(code for code in WHY if code != "goods")      # of a return the admin hears every reason
 
 # Why a sale that needs a number stays a draft (the office program's codes). FINAL = for good: a receipt's note can't be changed.
 NUMBER_WHY = {
@@ -75,7 +80,8 @@ NUMBER_WHY = {
     "no_search": "офисдаги дастур SAP'дан рақамларни ўқий олмаяпти",
     "old_program": "офисда ҳали эски дастур ишлаяпти, у серия рақамини танимайди",  # ours, not the program's
 }
-FINAL = ("no_number", "count", "places")
+WHICH = "which"             # goods that came back: which of the sold numbers they are is not clear
+FINAL = ("no_number", "count", "places", WHICH)
 MOVES = 5                   # a draft is made again at most this many times because its goods are in another warehouse of the shop
 NAMES = {"batch": ("📦", "Партияли товарлар"), "serial": ("🔢", "Серияли товарлар")}
 
@@ -94,23 +100,36 @@ def serials(note: Any) -> list[str]:
     return [part[:60] for part in scanned(note) if len(part) >= 7 and re.search(r"[A-Z]", part) and len(re.findall(r"\d", part)) >= 4][:10]
 
 
+def note(receipt: dict[str, Any], kind: str = "sale") -> str:
+    """The seller's note, and the serial numbers MG keeps with the goods itself since 23.12 (a product marked «serial numbers» there)."""
+    codes = [str(lot.get("code") or "") for i in receipt.get("items") or [] if i.get("kind") == kind and i.get("series") == 1
+             for lot in i.get("lots") or [] if isinstance(lot, dict)]
+    return " ".join([str(receipt.get("comment") or ""), *codes])
+
+
 def _key(name: Any) -> str:
     return " ".join(str(name or "").lower().split())
 
 
-def payments(receipt: dict[str, Any], returns: list[Any] | None = None) -> tuple[list[dict[str, Any]], str | None, list[str]]:
-    """How it was paid, one entry for each SAP account, or ([], why a person enters it, names)."""
+def payments(receipt: dict[str, Any], returns: list[Any] | None = None, side: str = "sale", swap: bool = False) -> tuple[list[dict[str, Any]], str | None, list[str]]:
+    """How it was paid, one entry for each SAP account, or ([], why a person enters it, names). ``side`` = back: the money given back.
+
+    ``swap``: an exchange is entered as what a till prints for it, two cheques: the old goods are paid back in full and the new ones paid in full.
+    MG's receipt holds only the difference; the rest goes out of the shop's cash and into it again, so its cash account changes by the difference."""
     items = receipt.get("items") or []
-    if returns or receipt.get("parent_id") or not items or any(i.get("kind") != "sale" for i in items):
+    kinds, back = {i.get("kind") for i in items}, side == "back"
+    if (returns or not kinds or not kinds <= {"sale", "return"} or ("return" if back else "sale") not in kinds or (len(kinds) > 1 and not swap)
+            or (receipt.get("parent_id") and "return" not in kinds)):
         return [], "goods", []
-    if receipt.get("debt") or int(receipt.get("gift") or 0) or int(receipt.get("cashback_used") or 0):
+    if receipt.get("debt") or int(receipt.get("gift") or 0) or int(receipt.get("cashback_used") or 0) or ("return" in kinds and int(receipt.get("cashback_back") or 0)):
         return [], "other", []
+    sold, came = (sum(int(i.get("total") or 0) for i in items if i.get("kind") == kind) for kind in ("sale", "return"))
     amounts: dict[str, int] = defaultdict(int)
     wrong = []
-    shop = _key(receipt.get("shop"))
+    shop, sign, own = _key(receipt.get("shop")), 1 if sold >= came else -1, (sold < came) if back else (sold > came)
     for p in receipt.get("payments") or []:
-        amount = int(p.get("amount") or 0)
-        if amount != float(p.get("amount") or 0) or amount < 0:
+        amount = int(p.get("amount") or 0) * sign
+        if amount != float(p.get("amount") or 0) * sign or amount < 0:
             return [], "sum", []
         if not amount:
             continue
@@ -119,9 +138,16 @@ def payments(receipt: dict[str, Any], returns: list[Any] | None = None) -> tuple
         if not account or account != (CASH.get((shop, name)) or ACCOUNTS.get(name)):
             wrong.append(str(p.get("name") or "?"))
         amounts[account] += amount
-    if wrong:
+    cash = CASH.get((shop, "cash"))
+    if wrong or (min(sold, came) and not cash):
         return [], "account", sorted(set(wrong))
-    if not amounts or sum(amounts.values()) != sum(int(i.get("total") or 0) for i in items):
+    if sum(amounts.values()) != abs(sold - came):
+        return [], "sum", []
+    if not own:
+        amounts.clear()
+    if min(sold, came) and cash:
+        amounts[cash] += min(sold, came)
+    if not amounts or sum(amounts.values()) != (came if back else sold):
         return [], "sum", []
     return [{"account": a, "side": "cash" if a.startswith("50") else "transfer", "amount": n} for a, n in amounts.items()], None, []
 
@@ -130,16 +156,33 @@ async def _one(conn: Any, sql: str, *args: Any) -> dict[str, Any] | None:
     return await (await conn.execute(sql, args)).fetchone()
 
 
-async def plan(conn: Any, ref: str, receipt: dict[str, Any], returns: list[Any]) -> None:
-    """A new sale: will its invoice and payment be ours to make? Nothing is kept while both switches are off."""
-    pays, why, names = payments(receipt, returns)
+async def plan(conn: Any, ref: str, receipt: dict[str, Any], returns: list[Any], side: str = "sale") -> None:
+    """A new sale, or goods that came back: will its document and its money be ours to make? Nothing is kept while the switches are off."""
+    pays, why, names = payments(receipt, returns, side)
+    original, swap, tell = None, False, TOLD
+    if receipt.get("parent_id") and any(i.get("kind") == "return" for i in receipt.get("items") or []):  # a return, a cancelled sale or an exchange
+        sw = await _one(conn, "SELECT back_by FROM mg_gate_switch WHERE back_from <= %s::timestamptz", receipt["at"])
+        if sw:
+            swap = any(i.get("kind") == "sale" for i in receipt["items"])
+            both = [payments(receipt, returns, s, swap) for s in (("sale", "back") if swap else ("back",))]
+            (pays, why, names), other = both[0 if side == "sale" else -1], next((x for x in both if x[1]), None)
+            sale = await _one(conn, "SELECT ref, error FROM mg_gate WHERE receipt_id = %s AND kind = 'invoice'", str(receipt["parent_id"]))
+            original, tell = sale and sale["ref"], TOLD_BACK if side == "back" else ()
+            if str(receipt.get("cashier_id") or "") not in sw["back_by"]:
+                pays, why, names = [], "who", [str(receipt.get("cashier") or "?")]
+            elif not sale or sale["error"] == "bank":
+                pays, why, names = [], "before", []
+            elif other:  # both halves of an exchange, or none
+                pays, why, names = other
+        elif side == "back":
+            return
     await conn.execute(
-        "INSERT INTO mg_gate_finish (ref, made_at, total, pays, state, error, names, tell, scanned) "
-        "SELECT %s::text, %s::timestamptz, %s::bigint, %s::jsonb, %s::text, %s::text, %s::text[], %s::text[], %s::text[] FROM mg_gate_switch s "
+        "INSERT INTO mg_gate_finish (ref, made_at, total, pays, state, error, names, tell, scanned, original, swap) "
+        "SELECT %s::text, %s::timestamptz, %s::bigint, %s::jsonb, %s::text, %s::text, %s::text[], %s::text[], %s::text[], %s::text, %s FROM mg_gate_switch s "
         "WHERE %s::timestamptz >= LEAST(s.pay_from, s.real_from) "
         "ON CONFLICT (ref) DO NOTHING",
         (ref, receipt["at"], sum(p["amount"] for p in pays), json.dumps(pays), "by_hand" if why else "open", why, names,
-         [why] if why in TOLD else [], [] if why else scanned(receipt.get("comment")), receipt["at"]))
+         [why] if why in tell else [], [] if why else scanned(note(receipt, "sale" if side == "sale" else "return")), original, swap, receipt["at"]))
 
 
 async def halt(conn: Any, ref: str, left: bool) -> None:
@@ -151,43 +194,75 @@ async def halt(conn: Any, ref: str, left: bool) -> None:
                        ("by_hand" if left else "void", ref))
 
 
+async def reopen(conn: Any, ref: str) -> None:
+    """Goods came back while we took their sale for a draft, and SAP has the real invoice: the sale is paid as usual, then what came back is."""
+    await conn.execute("UPDATE mg_gate_finish SET state = 'open', error = NULL, tries = 0, next_at = now(), updated_at = now() WHERE ref = %s AND error = 'goods' "
+                       "AND state IN ('void', 'by_hand') AND pays <> '[]' AND EXISTS (SELECT 1 FROM mg_gate_finish b WHERE b.original = %s AND b.state = 'open')", (ref, ref))
+
+
 # What may be done now. «may»: the switch was on when the receipt was made, and either a person has looked at the first one done since
 # then (checked), or none has been done, tried or refused yet. A sale that needs a batch or a serial number waits for those switches too.
-# Under the lock the caller holds on mg_gate_switch.
+# What came back (original is set) has its own switch and its own first ones, a return and an exchange; it waits until its sale is finished,
+# and the new goods of an exchange wait until the old ones are. Under the lock the caller holds on mg_gate_switch.
 DUE = """
 WITH s AS (SELECT * FROM mg_gate_switch WHERE enabled AND stop IS DISTINCT FROM 'mg_sap_on'),
-may AS (SELECT s.pay_from, s.real_from, s.batch_from, s.serial_from,
-    s.pay_checked OR NOT EXISTS (SELECT 1 FROM mg_gate_finish WHERE made_at >= s.pay_from AND (paid_on IS NOT NULL OR state = 'failed')) AS pay,
-    s.real_checked OR NOT EXISTS (SELECT 1 FROM mg_gate_finish WHERE made_at >= s.real_from AND (made_on IS NOT NULL OR state = 'failed')) AS real,
-    s.batch_checked OR NOT EXISTS (SELECT 1 FROM mg_gate_finish WHERE made_at >= s.batch_from AND 'batch' = ANY(needs) AND (made_on IS NOT NULL OR state = 'failed')) AS batch,
-    s.serial_checked OR NOT EXISTS (SELECT 1 FROM mg_gate_finish WHERE made_at >= s.serial_from AND 'serial' = ANY(needs) AND (made_on IS NOT NULL OR state = 'failed')) AS serial FROM s),
-due AS (SELECT f.ref, COALESCE(f.made_at >= may.pay_from AND may.pay, FALSE) AS pay,
+sold AS (SELECT * FROM mg_gate_finish WHERE ref NOT LIKE '%%-R'),  -- what came back is never the first one of these four
+may AS (SELECT s.pay_from, s.real_from, s.batch_from, s.serial_from, s.back_from, s.back_checked, s.swap_checked,
+    s.pay_checked OR NOT EXISTS (SELECT 1 FROM sold WHERE made_at >= s.pay_from AND (paid_on IS NOT NULL OR state = 'failed')) AS pay,
+    s.real_checked OR NOT EXISTS (SELECT 1 FROM sold WHERE made_at >= s.real_from AND (made_on IS NOT NULL OR state = 'failed')) AS real,
+    s.batch_checked OR NOT EXISTS (SELECT 1 FROM sold WHERE made_at >= s.batch_from AND 'batch' = ANY(needs) AND (made_on IS NOT NULL OR state = 'failed')) AS batch,
+    s.serial_checked OR NOT EXISTS (SELECT 1 FROM sold WHERE made_at >= s.serial_from AND 'serial' = ANY(needs) AND (made_on IS NOT NULL OR state = 'failed')) AS serial FROM s),
+sale AS (SELECT f.ref, COALESCE(f.made_at >= may.pay_from AND may.pay, FALSE) AS pay,
     COALESCE(f.made_at >= may.real_from AND may.real AND f.made_on IS NULL AND NOT f.person AND (f.needs IS NULL
         OR (%(numbers)s AND f.made_at > now() - make_interval(days => %(days)s)
             AND ('batch' <> ALL(f.needs) OR COALESCE(f.made_at >= may.batch_from AND may.batch, FALSE))
-            AND ('serial' <> ALL(f.needs) OR COALESCE(f.made_at >= may.serial_from AND may.serial, FALSE)))), FALSE) AS real, f.state, f.next_at
-    FROM may, mg_gate_finish f JOIN mg_gate g USING (ref)
+            AND ('serial' <> ALL(f.needs) OR COALESCE(f.made_at >= may.serial_from AND may.serial, FALSE)))), FALSE) AS real
+    FROM may, mg_gate_finish f),
+back AS (SELECT f.ref, COALESCE(%(back)s AND f.made_at >= may.back_from AND (CASE WHEN f.swap THEN may.swap_checked ELSE may.back_checked END
+        OR NOT EXISTS (SELECT 1 FROM mg_gate_finish x WHERE x.made_at >= may.back_from AND x.original IS NOT NULL AND x.swap = f.swap
+            AND replace(x.ref, '-R', '') <> replace(f.ref, '-R', '') AND (x.made_on IS NOT NULL OR x.paid_on IS NOT NULL OR x.state = 'failed')))
+        AND CASE WHEN f.ref LIKE '%%-R' THEN NOT EXISTS (SELECT 1 FROM mg_gate_finish o WHERE o.ref = f.original AND o.state IN ('open', 'sending'))
+            ELSE EXISTS (SELECT 1 FROM mg_gate_finish o WHERE o.ref = f.ref || '-R' AND o.state = 'paid') END, FALSE) AS ok
+    FROM may, mg_gate_finish f WHERE f.original IS NOT NULL),
+due AS (SELECT f.ref, CASE WHEN f.original IS NULL THEN sale.pay WHEN f.ref LIKE '%%-R' THEN back.ok ELSE sale.pay AND back.ok END AS pay,
+    CASE WHEN f.original IS NULL THEN sale.real WHEN f.ref LIKE '%%-R' THEN back.ok AND f.made_on IS NULL AND NOT f.person ELSE sale.real AND back.ok END AS real, f.state, f.next_at
+    FROM mg_gate_finish f JOIN mg_gate g USING (ref) JOIN sale USING (ref) LEFT JOIN back USING (ref)
     WHERE g.state = 'landed' AND NOT g.take_out AND f.made_at > now() - make_interval(days => %(keep)s)
     AND ((f.state = 'open' AND f.next_at <= now()) OR f.state = 'sending')
     AND NOT EXISTS (SELECT 1 FROM mg_gate_finish x WHERE x.state = 'sending' AND x.updated_at > now() - make_interval(mins => %(resend)s)))
 SELECT * FROM due WHERE pay OR real ORDER BY state = 'sending' DESC, next_at, ref LIMIT 1
 """
 
+# Nothing of a return went to SAP (its goods came out of a draft): nothing to give back there. And when the old goods of an exchange are left to
+# a person, so are the new ones: they are settled together.
+NO_CREDIT = """
+UPDATE mg_gate_finish f SET state = CASE WHEN g.ref = f.ref THEN 'void' ELSE 'by_hand' END, error = 'goods', updated_at = now() FROM mg_gate g
+WHERE g.kind = 'credit_note' AND g.state = 'void' AND f.original IS NOT NULL AND f.state IN ('open', 'failed') AND g.ref IN (f.ref, f.ref || '-R')
+"""
+LEFT_TOO = """
+UPDATE mg_gate_finish f SET state = 'by_hand', error = 'goods', tell = array_append(f.tell, 'swap_left'), updated_at = now() FROM mg_gate_finish b
+WHERE f.swap AND f.state IN ('open', 'failed') AND b.ref = f.ref || '-R' AND b.state = 'by_hand'
+"""
 
-async def hand_out(conn: Any, numbers: bool = False) -> list[dict[str, Any]]:
+
+async def hand_out(conn: Any, numbers: bool = False, program: int = 0) -> list[dict[str, Any]]:
     """The next sale to finish (one, or none). ``numbers``: this office program can give a draft its batch and serial numbers."""
     await conn.execute("UPDATE mg_gate_finish SET state = 'failed', error = 'SAP: no answer', tell = array_append(tell, 'failed'), updated_at = now() "
                        "WHERE state = 'sending' AND tries >= %s AND updated_at < now() - make_interval(mins => %s)", (MAX_TRIES, RESEND_MINUTES))
-    due = await (await conn.execute(DUE, {"numbers": numbers, "days": NUMBERS_DAYS, "keep": KEEP_DAYS, "resend": RESEND_MINUTES})).fetchone()
+    await conn.execute(NO_CREDIT)
+    await conn.execute(LEFT_TOO)
+    due = await (await conn.execute(DUE, {"numbers": numbers, "days": NUMBERS_DAYS, "keep": KEEP_DAYS, "resend": RESEND_MINUTES, "back": program >= BACK_PROGRAM})).fetchone()
     if not due:
         return []
     row = await _one(conn, "UPDATE mg_gate_finish f SET state = 'sending', tries = f.tries + 1, real_tried = f.real_tried OR %s, updated_at = now() "
-                           "FROM mg_gate g WHERE f.ref = %s AND g.ref = f.ref RETURNING f.ref, f.total, f.pays, f.needs, f.scanned, g.sent AS lines, "
+                           "FROM mg_gate g WHERE f.ref = %s AND g.ref = f.ref RETURNING f.ref, f.total, f.pays, f.needs, f.scanned, f.original, g.sent AS lines, "
                            "g.body->>'CardCode' AS card, g.shop", due["real"], due["ref"])
     if not row:
         return []
-    needs, places = row.pop("needs"), _places(row.pop("shop"))  # needs: allowed to be used, for this one sale; not known yet = it only looks
-    return [{**row, "pay": due["pay"], "real": due["real"], "numbers": (needs or []) if due["real"] else [], "places": places}]
+    needs, places, original = row.pop("needs"), _places(row.pop("shop")), row.pop("original")
+    # numbers: allowed to be used, for this one sale; not known yet = it only looks. original: the sale these goods come back from
+    return [{**row, "pay": due["pay"], "real": due["real"], "numbers": (needs or []) if due["real"] else [], "places": places,
+             **({"original": original} if row["ref"].endswith("-R") else {})}]
 
 
 def _places(shop: str) -> list[str]:
@@ -217,7 +292,7 @@ def good(r: Any) -> bool:
         return isinstance(r.get(key) or [], list) and len(r.get(key) or []) <= most and all(isinstance(x, str) and len(x) <= size for x in r.get(key) or [])
 
     return (isinstance(r, dict) and isinstance(r.get("ref"), str) and r.get("state") in STATES
-            and r.get("why") in (None, *(NUMBER_WHY if r["state"] == "waiting" else ("changed", "partly", "rounding", "missing")))
+            and r.get("why") in (None, *((*NUMBER_WHY, WHICH, "original") if r["state"] == "waiting" else ("changed", "partly", "rounding", "missing", "credited")))
             and all(isinstance(r.get(k, False), bool) for k in ("made", "person", "by_person", "ready")) and isinstance(r.get("payments") or [], list)
             and all(isinstance(n, int) for n in [*(r.get("payments") or []), r.get("invoice") or 0])
             and texts("needs", 2, 10) and set(r.get("needs") or []) <= set(KINDS) and texts("unknown", 20, 60) and texts("chosen", 200, 200)
@@ -227,28 +302,36 @@ def good(r: Any) -> bool:
 
 async def settle(conn: Any, r: dict[str, Any]) -> str | None:
     """The office program's answer about one sale. What it did in SAP is always kept, even when the sale has changed meanwhile."""
-    row = await _one(conn, "SELECT f.*, s.pay_checked, s.real_checked, s.real_from, s.batch_from, s.batch_checked, s.serial_from, s.serial_checked, s.program "
+    await conn.execute("SELECT 1 FROM mg_gate WHERE ref = %s FOR UPDATE", (r["ref"],))  # first, as a new receipt does: else the two wait for each other
+    row = await _one(conn, "SELECT f.*, s.pay_checked, s.real_checked, s.real_from, s.batch_from, s.batch_checked, s.serial_from, s.serial_checked, s.program, "
+                           "s.back_checked, s.swap_checked "
                            "FROM mg_gate_finish f, mg_gate_switch s WHERE f.ref = %s FOR UPDATE OF f", r["ref"])
     if row is None:
         return None
-    ref, state, invoice, tell = row["ref"], r["state"], r.get("invoice"), []
+    ref, state, invoice, tell, back = row["ref"], r["state"], r.get("invoice"), [], str(row["ref"]).endswith("-R")
     # an invoice where we had tried to make one and heard no answer is ours
     if row["made_on"] is None and invoice and (r.get("made") or (row["real_tried"] and row["tries"] > 1)):
         await conn.execute("UPDATE mg_gate_finish SET made_on = now(), error = NULL, chosen = CASE WHEN %s::text[] = '{}' THEN chosen ELSE %s END WHERE ref = %s",
                            (r.get("chosen") or [], r.get("chosen") or [], ref))
-        await conn.execute("UPDATE mg_gate SET found_as = 'Invoices', doc_entry = %s, updated_at = now() WHERE ref = %s AND state = 'landed' AND NOT take_out",
-                           (invoice, ref))
-        tell += [] if row["real_checked"] else ["first_made"]
-        tell += [f"first_{kind}" for kind in row["needs"] or [] if not row[f"{kind}_checked"]]
+        await conn.execute("UPDATE mg_gate SET found_as = %s, doc_entry = %s, updated_at = now() WHERE ref = %s AND state = 'landed' AND NOT take_out",
+                           ("CreditNotes" if back else "Invoices", invoice, ref))
+        row["made_on"] = True
+        if not back:
+            tell += [] if row["real_checked"] else ["first_made"]
+            tell += [f"first_{kind}" for kind in row["needs"] or [] if not row[f"{kind}_checked"]]
     paid = list(dict.fromkeys([*(row["payments"] or []), *(r.get("payments") or [])]))
     await conn.execute("UPDATE mg_gate_finish SET invoice = COALESCE(%s, invoice), payments = %s WHERE ref = %s", (invoice, paid, ref))
     if state == "paid":
         ours = not r.get("by_person")
         await conn.execute("UPDATE mg_gate_finish SET state = 'paid', error = NULL, paid_on = COALESCE(paid_on, CASE WHEN %s THEN now() END), updated_at = now() "
                            "WHERE ref = %s", (ours, ref))
-        tell += ["first_paid"] if ours and row["paid_on"] is None and not row["pay_checked"] else []
+        if row["original"] is None:
+            tell += ["first_paid"] if ours and row["paid_on"] is None and not row["pay_checked"] else []
+        elif row["state"] != "paid" and (ours or row["made_on"]) and back != row["swap"]:  # a return; an exchange when its second half is done
+            what = "swap" if row["swap"] else "back"
+            tell += [] if row[f"{what}_checked"] else [f"first_{what}"]
     elif state == "wrong":  # said whatever has happened to the sale meanwhile
-        await conn.execute("UPDATE mg_gate_switch SET pay_from = NULL, real_from = NULL, batch_from = NULL, serial_from = NULL")
+        await conn.execute("UPDATE mg_gate_switch SET pay_from = NULL, real_from = NULL, batch_from = NULL, serial_from = NULL, back_from = NULL")
         await conn.execute("UPDATE mg_gate_finish SET state = 'failed', error = %s, updated_at = now() WHERE ref = %s", (str(r.get("error") or "?")[:300], ref))
         tell.append("wrong")
     elif row["state"] != "sending":
@@ -260,7 +343,7 @@ async def settle(conn: Any, r: dict[str, Any]) -> str | None:
                            "next_at = now() + LEAST(GREATEST((now() - created_at) / 20, interval '10 minutes'), interval '2 hours') WHERE ref = %s",
                            (bool(r.get("person")) or why in FINAL, error, ref))
         if needs:  # it needs a batch / serial number: are they there? If they are, the sale is offered again at once, if its switch allows
-            on = row["real_from"] and all(row[f"{kind}_from"] and row["made_at"] >= row[f"{kind}_from"] for kind in needs)
+            on = back or row["real_from"] and all(row[f"{kind}_from"] and row["made_at"] >= row[f"{kind}_from"] for kind in needs)
             moved = bool(on and r.get("move")) and await _move(conn, ref, r["move"])
             await conn.execute("UPDATE mg_gate_finish SET needs = %s, ready = %s, error = COALESCE(%s, %s), unknown = %s, chosen = %s, "
                                "next_at = CASE WHEN %s THEN now() ELSE next_at END WHERE ref = %s",
@@ -289,6 +372,7 @@ def _refs(rows: list[dict[str, Any]]) -> str:
 
 def news(rows: list[dict[str, Any]]) -> list[str]:
     """What the admin hears once: receipt numbers, payment names, SAP's words. No sums."""
+    from integrations.mg_shop import give_back
     from integrations.org_bot.tone import mask_money
 
     by: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -309,15 +393,16 @@ def news(rows: list[dict[str, Any]]) -> list[str]:
     if by["first_paid"]:
         out.append(f"💵 Биринчи тўлов SAP'да: {_refs(by['first_paid'])}. Бухгалтерия счёт ва суммани текширсин; тўғри бўлса, /mgsotuv да ✅ босинг. "
                    "Унгача кейингиси киритилмайди")
-    out += [f"• {r['ref']}: тўлов ёки фактура SAP'га кирмади — {escape(mask_money(r['error'] or '?'))}. /mgsotuv да 🔁 босинг ёки бухгалтерия "
+    out += [f"• {r['ref']}: ҳужжат ёки пули SAP'га кирмади — {escape(mask_money(r['error'] or '?'))}. /mgsotuv да 🔁 босинг ёки бухгалтерия "
             "уни қўлда киритсин" for r in by["failed"][:8]]
-    out += [f"• {r['ref']}: ҳақиқий фактура бўлмади, қоралама қолди, уни бухгалтер киритади — {escape(mask_money(r['error'] or '?'))}" for r in by["refused"][:8]]
+    out += [f"• {r['ref']}: ҳақиқий ҳужжат бўлмади, қоралама қолди, уни бухгалтер киритади — {escape(mask_money(r['error'] or '?'))}" for r in by["refused"][:8]]
     out += number_lines([{**r, "error": code} for code in NUMBER_WHY for r in by[code]])
     if by["half"]:
         out.append(f"• {_refs(by['half'])}: товар айнан тўлов киритилаётган пайтда қайтди. Тўлов SAP'да тўлиқ, қисман ёки умуман йўқ бўлиши мумкин: "
                    "бухгалтерия шу рақамли фактура ва тўловини SAP'да текширсин")
+    out += give_back.news(by)
     for code in TOLD:
-        if rows_ := by[code]:
+        if rows_ := [r for r in by[code] if not r["ref"].endswith("-R")]:
             names = sorted({n for r in rows_ for n in r["names"] or []})
             out.append(f"• Тўловини бухгалтерия қўлда киритади — {WHY[code]}: {_refs(rows_)}" + (f" ({escape(', '.join(names))})" if names else ""))
     return out
@@ -361,6 +446,8 @@ async def unheard() -> list[str]:
 
 def status_lines(sw: dict[str, Any], n: dict[str, int], stamp: Any) -> list[str]:
     """``n``: counts from ``counts()``."""
+    from integrations.mg_shop import give_back
+
     if sw["pay_from"]:
         out = [f"💵 Тўловлар: ▶️ {stamp(sw['pay_from'])} дан кейинги чеклар · киритилди {n['paid']} · фактура кутилмоқда {n['open']} · "
                f"бухгалтерия қўлда {n['by_hand']} · рад этилди {n['failed']}"]
@@ -384,26 +471,31 @@ def status_lines(sw: dict[str, Any], n: dict[str, int], stamp: Any) -> list[str]
                     f". Синов (7 кун): {n[f'seen_{kind}']} та сотувдан {n[f'ready_{kind}']} тасининг рақами SAP'да топилди" if n[f"seen_{kind}"] else ""))
         if sw["program"] >= NUMBERS_PROGRAM and not sw["numbers"]:
             out.append(f"   ⚠️ {NO_SEARCH}")
+        out += give_back.status_lines(sw, n, stamp)
     else:
         out.append("🧾 Ҳақиқий фактура: ⏸ ҳар бир қораламани бухгалтер ўзи киритади")
     return out
 
 
 NO_SEARCH = "Офисдаги дастур SAP'дан партия ва серия рақамларини ўқий олмаяпти. Уни бир марта --try-numbers билан ишга туширинг"
-NONE = {"paid": 0, "open": 0, "by_hand": 0, "failed": 0, "made": 0, **{f"{x}_{k}": 0 for k in KINDS for x in ("made", "seen", "ready")}}
+OURS = "(f.made_on IS NOT NULL OR f.paid_on IS NOT NULL)"  # made real or paid by the program
+BACK_COUNTS = {"back": f"{OURS} AND f.ref LIKE '%-R'", "back_open": "f.state IN ('open', 'sending') AND f.ref LIKE '%-R'",
+               "back_hand": "f.state = 'by_hand' AND f.ref LIKE '%-R'", "back_made": f"{OURS} AND NOT f.swap", "swap_made": f"{OURS} AND f.swap"}
+NONE = {"paid": 0, "open": 0, "by_hand": 0, "failed": 0, "made": 0, **dict.fromkeys(BACK_COUNTS, 0), **{f"{x}_{k}": 0 for k in KINDS for x in ("made", "seen", "ready")}}
 
 
 async def counts() -> dict[str, int]:
     from integrations.common.db import fetch_one
 
     return dict(await fetch_one(
-        "SELECT count(*) FILTER (WHERE f.paid_on IS NOT NULL AND f.made_at >= s.pay_from) AS paid, "
-        "count(*) FILTER (WHERE f.state IN ('open', 'sending') AND f.made_at >= s.pay_from) AS open, "
-        "count(*) FILTER (WHERE f.state = 'by_hand' AND f.made_at >= s.pay_from) AS by_hand, count(*) FILTER (WHERE f.state = 'failed') AS failed, "
-        "count(*) FILTER (WHERE f.made_on IS NOT NULL AND f.made_at >= s.real_from) AS made, " + ", ".join(
-            f"count(*) FILTER (WHERE f.made_on IS NOT NULL AND '{k}' = ANY(f.needs) AND f.made_at >= s.{k}_from) AS made_{k}, "
-            f"count(*) FILTER (WHERE '{k}' = ANY(f.needs) AND f.created_at > now() - interval '7 days') AS seen_{k}, "
-            f"count(*) FILTER (WHERE '{k}' = ANY(f.needs) AND f.ready AND f.created_at > now() - interval '7 days') AS ready_{k}" for k in KINDS)
+        "SELECT count(*) FILTER (WHERE f.paid_on IS NOT NULL AND f.made_at >= s.pay_from AND f.ref NOT LIKE '%-R') AS paid, "
+        "count(*) FILTER (WHERE f.state IN ('open', 'sending') AND f.made_at >= s.pay_from AND f.ref NOT LIKE '%-R') AS open, "
+        "count(*) FILTER (WHERE f.state = 'by_hand' AND f.made_at >= s.pay_from AND f.ref NOT LIKE '%-R') AS by_hand, count(*) FILTER (WHERE f.state = 'failed') AS failed, "
+        "count(*) FILTER (WHERE f.made_on IS NOT NULL AND f.made_at >= s.real_from AND f.ref NOT LIKE '%-R') AS made, "
+        + "".join(f"count(*) FILTER (WHERE f.original IS NOT NULL AND f.made_at >= s.back_from AND {what}) AS {name}, " for name, what in BACK_COUNTS.items()) + ", ".join(
+            f"count(*) FILTER (WHERE f.made_on IS NOT NULL AND '{k}' = ANY(f.needs) AND f.made_at >= s.{k}_from AND f.ref NOT LIKE '%-R') AS made_{k}, "
+            f"count(*) FILTER (WHERE '{k}' = ANY(f.needs) AND f.created_at > now() - interval '7 days' AND f.ref NOT LIKE '%-R') AS seen_{k}, "
+            f"count(*) FILTER (WHERE '{k}' = ANY(f.needs) AND f.ready AND f.created_at > now() - interval '7 days' AND f.ref NOT LIKE '%-R') AS ready_{k}" for k in KINDS)
         + " FROM mg_gate_switch s LEFT JOIN mg_gate_finish f ON TRUE") or NONE)
 
 
@@ -442,7 +534,7 @@ ASK = {
                   "• Аввал <b>битта</b> фактура бўлади ва дастур кутади. Уни SAP'да текшириб, ✅ босасиз.\n\n"
                   "Бухгалтерия ёзма рози бўлсагина ёқинг."),
 }
-SWITCHES = {"pay": ("pay_from", "pay_checked", "paid_on IS NOT NULL"), "real": ("real_from", "real_checked", "made_on IS NOT NULL"),
+SWITCHES = {"pay": ("pay_from", "pay_checked", "paid_on IS NOT NULL"), "real": ("real_from", "real_checked", "made_on IS NOT NULL"),  # ↩️: give_back.py
             "batch": ("batch_from", "batch_checked", "made_on IS NOT NULL AND 'batch' = ANY(needs)"),
             "serial": ("serial_from", "serial_checked", "made_on IS NOT NULL AND 'serial' = ANY(needs)")}
 TARGETS = [f"{verb}{what}" for what in SWITCHES for verb in ("", "no", "ok")]  # pay / nopay / okpay / real / noreal / okreal / batch / ...
@@ -454,6 +546,8 @@ def ask_buttons(target: str, prefix: str) -> dict[str, Any]:
 
 
 def buttons(sw: dict[str, Any], n: dict[str, int], prefix: str) -> list[list[dict[str, str]]]:
+    from integrations.mg_shop import give_back
+
     out = []
     more = [(kind, " ".join(NAMES[kind]), n[f"made_{kind}"]) for kind in KINDS] if sw["real_from"] else []
     for what, name, done in (("pay", "💵 Тўловлар", n["paid"]), ("real", "🧾 Ҳақиқий фактура", n["made"]), *more):
@@ -464,7 +558,7 @@ def buttons(sw: dict[str, Any], n: dict[str, int], prefix: str) -> list[list[dic
         if done and not sw[checked]:
             out.append([{"text": f"{name}: ✅ биринчиси тўғри, давом", "callback_data": f"{prefix}:ok{what}"}])
         out.append([{"text": f"{name}: ⏸ тўхтатиш", "callback_data": f"{prefix}:no{what}"}])
-    return out
+    return out + give_back.buttons(sw, n, prefix)
 
 
 async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
@@ -487,10 +581,10 @@ async def set_switch(target: str, by: str, run_id: uuid.UUID) -> str:
         else:
             await execute(f"UPDATE mg_gate_switch SET {since} = now(), {checked} = FALSE, set_by = %s, set_at = now()", (by,))
     elif target.startswith("no"):
-        both = ", batch_from = NULL, serial_from = NULL" if what == "real" else ""  # they are nothing without it
+        both = {"real": ", batch_from = NULL, serial_from = NULL, back_from = NULL", "pay": ", back_from = NULL"}.get(what, "")  # they are nothing without it
         await execute(f"UPDATE mg_gate_switch SET {since} = NULL, {checked} = FALSE{both}, set_by = %s, set_at = now()", (by,))
     elif not await execute(f"UPDATE mg_gate_switch s SET {checked} = TRUE, set_by = %s, set_at = now() "  # an old ✅ in the chat lifts nothing
-                           f"WHERE EXISTS (SELECT 1 FROM mg_gate_finish WHERE made_at >= s.{since} AND {done})", (by,)):
+                           f"WHERE EXISTS (SELECT 1 FROM mg_gate_finish WHERE made_at >= s.{since} AND ref NOT LIKE '%%-R' AND {done})", (by,)):
         refused = "Текширадиган биринчиси ҳали йўқ"
     else:  # those that waited for this ✅ follow at once
         await execute("UPDATE mg_gate_finish SET next_at = now() WHERE state = 'open' AND made_on IS NULL AND NOT person")

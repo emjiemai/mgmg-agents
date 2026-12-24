@@ -79,8 +79,7 @@ back (MG keeps only the difference on an exchange). The replaced sale's remarks 
   two windows, lost answers), at the end goods and money right receipt by receipt, no number twice. That SAP's Service Layer deletes a
   draft (`DELETE Drafts(n)` → 204) is from SAP's API reference and **worked on the real server on 23.12 10:21** (MG-2 returned, draft 546 gone in 9 seconds); if it
   ever refuses, the old draft stays, the admin gets SAP's words and what to do.
-* **Settled (Murod, 23.12):** a sale that is real in SAP is never removed; the only way back is a return. So as built: the return in MG makes our
-  draft credit memo, accounting adds it. Nothing here cancels or deletes a real document.
+* A sale that is real in SAP is never cancelled or deleted from here: the return in MG makes our draft credit memo. Accounting adds it, or ↩️ below does.
 
 ### Real invoices and payments (23.12, `integrations/mg_shop/finish.py`; built, both switches off)
 
@@ -121,7 +120,7 @@ an empty one is filled in here, for Humo only; for any other the sale is left to
 VAT is SAP's own (the item card); on the 69 lines looked at it was always the card's group. Nothing is set or judged here.
 
 **Goods that come back:** before the invoice is real, as above, and the payment of what is left is accounting's. After it: the invoice and its
-payment stay, a **draft** credit memo follows, the money given back is accounting's. Back in the very seconds the payment is going in: a part of it
+payment stay, a **draft** credit memo follows, the money given back is accounting's (unless ↩️ below is on). Back in the very seconds the payment is going in: a part of it
 may be in SAP, so the admin is told to have accounting look at that invoice.
 
 **Tested 23.12** with the real server code and the real office program against a pretend SAP: 60 cases (each request lost before / after /
@@ -179,7 +178,7 @@ server gives it out again and the program puts the numbers on **our own untouche
 warehouse of the same shop → the server makes the draft again with that one (as for a return), at most 5 times.
 
 **The proof** after the invoice and before the payment: SAP didn't show the numbers of invoices when looked at on 23.12, so besides what the invoice shows, each
-chosen number must have left the stock. Otherwise `wrong`: all four switches go off. The same if the draft isn't the same after the numbers were put on it.
+chosen number must have left the stock. Otherwise `wrong`: all the switches go off. The same if the draft isn't the same after the numbers were put on it.
 Each kind does **one**, then waits for its own ✅.
 
 **What SAP has to allow.** Stock by number is only in SAP's tables OBTN / OBTQ, OSRN / OSRQ (on the Service Layer's list of allowed tables), read with two saved
@@ -200,6 +199,49 @@ draft. Program 5 takes empty or 0, never 1 / 2 / reserved. Its trial also compar
 
 **How to start.** (1) New `mg-sales-gate.mjs` on the office computer, `--try-numbers` says READY; (2) accounting agrees to two things: always the oldest batch; a scanned number that
 matches SAP's makes the invoice real; (3) 📦, one cable, accounting looks, ✅; (4) 🔢 the same way.
+
+### Returns, cancelled sales and exchanges by themselves (24.12, `integrations/mg_shop/give_back.py`, office program 6; built, ↩️ off)
+
+The owner, 23.12: «can we make it possible to return automatically … faqat Murod aka otmen qila olar ekan MGdan … qolganlar faqat kirita olarkan», then
+«qaytarishda va almashtirishdayam bolishi kerak». Murod's rule is about **who** may cancel and return in MG (first written down here wrongly as «a real
+sale can only be returned»). One more switch on `/mgsotuv`, ↩️, only for receipts made after it is pressed.
+
+| In MG | In SAP |
+| --- | --- |
+| a return, a cancelled sale | our draft credit memo becomes real (the goods go back to the warehouse they were sold from), then an **outgoing payment** on it from each account MG names (`Remarks` `MG-12-R P1`) |
+| an exchange | two documents, as a till prints two cheques: the old goods as a return, paid back out of the shop's cash account; then the new goods as any sale, paid with that same cash and the difference |
+
+MG keeps only the difference of an exchange, so its price has to pass through an account: the cash account (50210 / 50220) shows the old goods' price once
+out and once in. Every account still changes by exactly what MG says. Old goods dearer: the difference goes back by the way MG names.
+
+* **Who:** MG gives each receipt its `cashier_id`. Only the people ticked under ↩️ (MG's own list) are ours; anybody else's return stays a draft credit
+  memo and the admin hears who made it. The last one unticked = off.
+* **In MG itself** (its owner sets it, we never change MG): «Отменить продажу» is only for the role «Владелец»; «Возвраты и обмены» is a right that Кассир and
+  Управляющий have from the start. To leave returns to one person: Настройки → Роли → the role → untick → Сохранить.
+* **When:** only once the sale itself is real in SAP, there once, not cancelled and fully paid; a sale still being finished is finished first. The
+  new goods of an exchange wait until the old ones are done. One return and one exchange, then each kind waits for its ✅.
+* **Which number:** the batch or serial number SAP's invoice of that sale shows. All of them came back, or there is only one: certain. One of several watches: the one
+  scanned into the return's note (at an exchange scan only the new watch). Not certain → `which`: the draft stays, accounting picks the number and
+  presses Add, the program then gives the money back.
+* **Left to accounting, the admin is told why:** `who`; `before` (the sale didn't go through this gate, or was paid by bank); credit, gift card, cashback
+  (`other`); accounts and sums that don't fit; `changed` (the invoice isn't as we made it, or cancelled); `credited` (accounting has a credit memo for this sale).
+  One half of an exchange can't be ours → neither is.
+* **Never:** an existing real document is touched or cancelled; the program can only turn our own untouched draft into a credit memo and add an outgoing payment.
+  Never a second credit memo: every credit memo of that customer since the day of the sale is looked through first; if SAP can't be searched, nothing is written.
+* **The proof:** the numbers must be back in stock, the payment on the right account with the right sum, the credit memo paid. Otherwise `wrong`: all five switches go off.
+* ↩️ needs program 6 at work, 💵 and 🧾 on with their first ones checked. Switching off 💵 or 🧾 switches it off too. Off = as before: draft credit memos.
+  What was made before ↩️ stays accounting's (MG-10-R of 23.12, draft 560: Add, and the money back).
+
+**Tested 23-24.12** with the real server code and the real office program against a pretend SAP: 11 groups of cases (every request lost before / after / error;
+refusals; another account; dollars; accounting faster at every step; two windows) and over 100 random shop days, the last 48 with the final program (949 receipts,
+40 returns and 30 exchanges made real): goods, numbers and money right, no document twice. Then a local copy of the real MG `45b8a19` in front: cancel,
+part of a sale, exchanges for the same, a dearer and a cheaper thing: SAP's money by account = MG's. The office's program 5 works on with this server; on a copy of
+production's rows nothing changed and nothing was handed out. Three faults found and put right before it went out: the first return's ✅ was not offered when accounting
+had pressed Add; a returned watch counted as the first watch **sale**; an exchange's credit memo named the new watch. **Not yet run against the real SAP.**
+
+**How to start.** (1) The new `mg-sales-gate.mjs` on the office computer, restart; (2) `node .\mg-sales-gate.mjs --try-return --self-signed`: looks how colleagues' credit memos and
+refunds are kept, then tries both as drafts (`MG-TRY`, deleted): READY; (3) MG's roles as above; (4) accounting agrees; `/mgsotuv` → ↩️ → tick who may → ▶️;
+(5) the first return, later the first exchange: accounting looks, ✅.
 
 ## A message for every sale (23.12, `integrations/mg_shop/sale_news.py`)
 

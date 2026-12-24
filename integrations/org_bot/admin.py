@@ -1337,8 +1337,13 @@ async def _show_mg_gate(run_id: uuid.UUID) -> str:
 
 
 async def _set_mg_gate(target: str, query_id: str, decided_by: str, callback: dict[str, Any], run_id: uuid.UUID) -> str:
-    from integrations.mg_shop import finish, gate
+    from integrations.mg_shop import finish, gate, give_back
 
+    if target == "askback" or target.startswith(give_back.WHO):  # returns: who may make them, then ▶️
+        refused = await give_back.tick_person(target.removeprefix(give_back.WHO), decided_by, run_id) if target != "askback" else ""
+        await _answer(query_id, refused)
+        await _edit(callback, *(await give_back.people(gate.SWITCH_PREFIX)), run_id)
+        return "mg_gate_return_people"
     if target in finish.ASK:  # real invoices / payments: each has its own question
         await _answer(query_id, "")
         await _edit(callback, finish.ASK[target], finish.ask_buttons(target, gate.SWITCH_PREFIX), run_id)
@@ -1347,13 +1352,14 @@ async def _set_mg_gate(target: str, query_id: str, decided_by: str, callback: di
         await _answer(query_id, "")
         await _edit(callback, gate.ASK, gate.ask_buttons(), run_id)
         return "mg_gate_asked"
-    if target in ("new", "on", "off", "retry", *finish.TARGETS):
-        refused = await (finish if target in finish.TARGETS else gate).set_switch(target, decided_by, run_id)
+    own = (*finish.TARGETS, *give_back.TARGETS)
+    if target in ("new", "on", "off", "retry", *own):
+        refused = await (finish if target in finish.TARGETS else give_back if target in own else gate).set_switch(target, decided_by, run_id)
         await _answer(query_id, refused or ("🔁 Навбатга қайтди" if target == "retry" else "⏸ Тўхтатилди" if target == "off" or target.startswith("no")
                                             else "✅ Давом этади" if target.startswith("ok") else "▶️ Ёқилди"))
         if refused:  # on the screen, not only in the pop-up
             text, keyboard = await gate.screen()
-            why = f"❗️ {refused}\n\n" if target in finish.TARGETS else gate.NOT_ON
+            why = f"❗️ {refused}\n\n" if target in own else gate.NOT_ON
             await _edit(callback, why + text, keyboard, run_id)
             return "mg_gate_refused"
     elif target == "show":
