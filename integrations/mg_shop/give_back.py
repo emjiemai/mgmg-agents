@@ -145,6 +145,8 @@ def status_lines(sw: dict[str, Any], n: dict[str, int], stamp: Any) -> list[str]
 
     out = [f"{NAME}: ▶️ {stamp(sw['back_from'])} дан кейинги чеклар · қилинди {n['back']} · кутмоқда {n['back_open']} · бухгалтерия қўлда {n['back_hand']}",
            f"   Рухсат: {escape(', '.join(name_to_cyrillic(x) for x in sw['back_names']))}"]
+    if sw["program"] < finish.BACK_PROGRAM:
+        out.append("   ⚠️ Офисда ҳали эски дастур ишлаяпти: қайтариш ва алмаштириш ҳозирча қоралама қолади. Янги mg-sales-gate.mjs қўйилса, ўзи давом этади")
     if n["back_made"] and not sw["back_checked"]:
         out.append("   ⏳ Биринчи қайтариш SAP'да. Бухгалтерия текширгач, ✅ босинг, кейин давом этади")
     if n["swap_made"] and not sw["swap_checked"]:

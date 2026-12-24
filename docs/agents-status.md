@@ -136,7 +136,7 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
-- 2026-12-24 (2): MG → SAP gate — office program 7: a return takes the batch / serial number from our own record of the sale, SAP's lists don't show them (trial on the real SAP: money back and plain goods right); a trial payment draft can't stay in SAP any more when the line goes down. ↩️ still off; waits for the new file + `--try-return` READY.
+- 2026-12-24 (2): MG → SAP gate — office program 7: a return takes the batch / serial number from our own record of the sale, SAP's lists don't show them (trial on the real SAP: money back and plain goods right); a trial payment draft can't stay in SAP any more when the line goes down. ↩️ switched on by the owner 24.12 10:57 (Murod); returns wait as drafts until program 7 runs in the office, `--try-return` READY first.
 - 2026-12-24: MG → SAP gate — returns, cancelled sales and exchanges by themselves (`give_back.py`, spec 42), ↩️ off; waits for the office program + `--try-return` READY, MG's roles, accounting's yes.
 - 2026-12-23 (7): a message for every MG sale / return → the Garmin manager (OPS Manager Bot, `mg_shop/sale_news.py`, spec 42); on from its deploy.
 - 2026-12-23 (6): MG → SAP gate — office program 5: serial numbers have no status in SAP (program 4 took that for «not for sale»); 📦 / 🔢 switched on by the owner; program 5 runs, `--try-numbers` READY; waits for the first real cable and watch (spec 42).

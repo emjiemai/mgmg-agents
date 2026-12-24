@@ -74,8 +74,8 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   **Batch + serial numbers (23.12, the owner: «we need to automate it too»; 📦 / 🔢 switched on by the owner 16:51):** office program 5 takes the shop's oldest batch / the serial number the seller
   scanned into MG's note, only if SAP has exactly it in that shop; else a draft, never a guess; proved by what left the stock. `--try-numbers` READY for both on the
   real SAP, 23.12 (their status is empty there; a number sent twice is kept twice); the first real sale of each waits for the owner's ✅. Any change here: run the whole story again against a pretend SAP, every sale made real is a tax event.
-  **Returns, cancelled sales, exchanges (24.12, the owner: «return automatically … faqat Murod aka otmen qila olar ekan MGdan»; `mg_shop/give_back.py`, office program 7, ↩️ on `/mgsotuv`, off until
-  the owner presses it after `--try-return` READY):** the draft credit memo becomes real, then an outgoing payment; an exchange = two documents, the old goods paid back out of the cash account and that cash into the new sale.
+  **Returns, cancelled sales, exchanges (24.12, the owner: «return automatically … faqat Murod aka otmen qila olar ekan MGdan»; `mg_shop/give_back.py`, office program 7, ↩️ on `/mgsotuv`, switched
+  on by the owner 24.12 10:57, Murod ticked; returns wait as drafts until program 7 runs in the office, `--try-return` READY first):** the draft credit memo becomes real, then an outgoing payment; an exchange = two documents, the old goods paid back out of the cash account and that cash into the new sale.
   Only receipts made by the people ticked there (MG's `cashier_id`), after ↩️, once the sale is real and paid; first return and first exchange each wait for ✅; the number = the one our program sold it with
   (`mg_gate_finish.chosen`; SAP's lists don't show an invoice's numbers, real SAP 24.12), unclear → a draft.
   An existing real document is never touched; a second credit memo never made. Who may return in MG is set in MG's roles by its owner, not by us.

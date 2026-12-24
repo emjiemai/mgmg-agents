@@ -18311,6 +18311,8 @@ def test_mg_returns_1224() -> None:
     screen = gate.overview(on, {}, [], None, [], {**finish.NONE, "back": 1, "back_made": 1})
     check_true("the screen names who may, and what waits", "Рухсат: Мурод &lt;" in screen and "Murod" not in screen and "Биринчи қайтариш SAP'да" in screen and "Биринчи алмаштириш" not in screen
                and "уни ва пулини бухгалтер киритади" in gate.overview(sw, {}, [], None, [], finish.NONE))
+    old = [gate.overview({**on, "program": x}, {}, [], None, [], finish.NONE) for x in (finish.BACK_PROGRAM - 1, finish.BACK_PROGRAM)]
+    check("on while the office still runs the program before it (24.12, 11:40): the screen says why returns wait", ["қайтариш ва алмаштириш ҳозирча қоралама қолади" in x for x in old], [True, False])
     check("the question says what is agreed to", [w for w in ("кредит-нота ҳақиқий", "Алмаштириш", "икки", "фарқи", "Эски фактурага тегилмайди", "солиқ", "рози", "Биринчи", "Фақат белгиланган одамнинг") if w not in give_back.ASK], [])
 
     async def press(target: str, **now) -> tuple[str, int]:

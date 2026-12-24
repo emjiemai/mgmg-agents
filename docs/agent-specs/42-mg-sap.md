@@ -200,7 +200,7 @@ draft. Program 5 takes empty or 0, never 1 / 2 / reserved. Its trial also compar
 **How to start.** (1) New `mg-sales-gate.mjs` on the office computer, `--try-numbers` says READY; (2) accounting agrees to two things: always the oldest batch; a scanned number that
 matches SAP's makes the invoice real; (3) 📦, one cable, accounting looks, ✅; (4) 🔢 the same way.
 
-### Returns, cancelled sales and exchanges by themselves (24.12, `integrations/mg_shop/give_back.py`, office program 7; built, ↩️ off)
+### Returns, cancelled sales and exchanges by themselves (24.12, `integrations/mg_shop/give_back.py`, office program 7; ↩️ on since 24.12 10:57, waits for program 7)
 
 The owner, 23.12: «can we make it possible to return automatically … faqat Murod aka otmen qila olar ekan MGdan … qolganlar faqat kirita olarkan», then
 «qaytarishda va almashtirishdayam bolishi kerak». Murod's rule is about **who** may cancel and return in MG (first written down here wrongly as «a real
@@ -233,7 +233,7 @@ out and once in. Every account still changes by exactly what MG says. Old goods 
 * **Never:** an existing real document is touched or cancelled; the program can only turn our own untouched draft into a credit memo and add an outgoing payment.
   Never a second credit memo: every credit memo of that customer since the day of the sale is looked through first; if SAP can't be searched, nothing is written.
 * **The proof:** the numbers must be back in stock, the payment on the right account with the right sum, the credit memo paid. Otherwise `wrong`: all five switches go off.
-* ↩️ needs program 7 at work, 💵 and 🧾 on with their first ones checked. Switching off 💵 or 🧾 switches it off too. Off = as before: draft credit memos.
+* ↩️ needs program 7 at work (an older one: returns wait as drafts and `/mgsotuv` says so), 💵 and 🧾 on with their first ones checked. Switching off 💵 or 🧾 switches it off too. Off = as before: draft credit memos.
   What was made before ↩️ stays accounting's (MG-10-R of 23.12, draft 560: Add, and the money back).
 
 **Tested 23-24.12** with the real server code and the real office program against a pretend SAP: 11 groups of cases (every request lost before / after / error;
