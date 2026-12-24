@@ -200,7 +200,7 @@ draft. Program 5 takes empty or 0, never 1 / 2 / reserved. Its trial also compar
 **How to start.** (1) New `mg-sales-gate.mjs` on the office computer, `--try-numbers` says READY; (2) accounting agrees to two things: always the oldest batch; a scanned number that
 matches SAP's makes the invoice real; (3) 📦, one cable, accounting looks, ✅; (4) 🔢 the same way.
 
-### Returns, cancelled sales and exchanges by themselves (24.12, `integrations/mg_shop/give_back.py`, office program 7; ↩️ on since 24.12 10:57, waits for program 7)
+### Returns, cancelled sales and exchanges by themselves (24.12, `integrations/mg_shop/give_back.py`, office program 7; live since 24.12 11:50)
 
 The owner, 23.12: «can we make it possible to return automatically … faqat Murod aka otmen qila olar ekan MGdan … qolganlar faqat kirita olarkan», then
 «qaytarishda va almashtirishdayam bolishi kerak». Murod's rule is about **who** may cancel and return in MG (first written down here wrongly as «a real
@@ -221,8 +221,8 @@ out and once in. Every account still changes by exactly what MG says. Old goods 
 * **When:** only once the sale itself is real in SAP, there once, not cancelled and fully paid; a sale still being finished is finished first. The
   new goods of an exchange wait until the old ones are done. One return and one exchange, then each kind waits for its ✅.
 * **Which number:** the one our program put on that sale's invoice (`mg_gate_finish.chosen`), used only if the program made the invoice and proved it to the end.
-  SAP does not show an invoice's batch and serial numbers in its lists (the real SAP, 24.12); where it does show them they must agree with ours, and
-  they are all there is for a sale accounting added by hand. All of them came back, or there is only one: certain. One of several watches: the one
+  SAP leaves an invoice's batch and serial numbers out of its lists and shows them when the invoice is opened by itself (the real SAP, 24.12): what it
+  shows must agree with ours, and a sale accounting added by hand is read from there. All of them came back, or there is only one: certain. One of several watches: the one
   scanned into the return's note (at an exchange scan only the new watch). Not certain → `which`: the draft stays, accounting picks the number and
   presses Add, the program then gives the money back.
 * **The same watch, not a new one:** a serial number goes back under SAP's own number for it, from a third saved search (`MGMG_SOLD_1`, table OSRN, only reads,
@@ -250,11 +250,16 @@ and a really sold serial number on a draft instead. Tested again with a pretend 
 cases, over 250 random days with the line going down at any moment, 33 faults put into the code on purpose, all noticed. Program 6 works on with this
 server, only without returns.
 
+**The same day, program 7 on the real SAP: READY.** An invoice opened by itself does show its numbers; a draft credit memo takes a batch number and a sold
+serial number and shows the watch as the one SAP knows; no trial payment draft of earlier sales was left. In the office since 11:50, so returns are live
+(Murod's, made after ↩️ was pressed at 10:57). With the pretend SAP set to just this: 92 more random days, 142 returns and 122 exchanges, all right.
+Still to be seen on the real SAP: the first real return and the first real exchange (each waits for its ✅).
+
 **A trial payment draft could stay in SAP** (found by those days, in every program since 23.12): the line goes down exactly while the trial draft is made or
 deleted → it stayed, even beside the real payment, and somebody could have pressed Add on it. Program 7: every look first takes out a trial draft with
 exactly this receipt's mark (`MG-12 P1`), and no real payment goes in while one may still be there. `--try-return` also takes out what earlier sales left.
 
-**How to start.** (1) The new `mg-sales-gate.mjs` (program 7) on the office computer, restart; (2) `node .\mg-sales-gate.mjs --try-return --self-signed`: makes the third saved search, looks how
+**How to start** (done 24.12 up to (4)). (1) The new `mg-sales-gate.mjs` (program 7) on the office computer, restart; (2) `node .\mg-sales-gate.mjs --try-return --self-signed`: makes the third saved search, looks how
 colleagues' credit memos and refunds are kept, then tries both as drafts (`MG-TRY`, deleted): READY; (3) MG's roles as above; (4) accounting agrees; `/mgsotuv` → ↩️ → tick who may → ▶️;
 (5) the first return, later the first exchange: accounting looks, ✅.
 
