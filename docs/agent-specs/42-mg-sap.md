@@ -263,6 +263,55 @@ exactly this receipt's mark (`MG-12 P1`), and no real payment goes in while one 
 colleagues' credit memos and refunds are kept, then tries both as drafts (`MG-TRY`, deleted): READY; (3) MG's roles as above; (4) accounting agrees; `/mgsotuv` → ↩️ → tick who may → ▶️;
 (5) the first return, later the first exchange: accounting looks, ✅.
 
+## Primus: MG's second division (24.12, `integrations/mg_shop/division.py`; built, every switch off)
+
+The owner: «we need to build for Primus too. sklad nomerlari: primus: 01 07 08», with the accounts from Shaxzod. MG was split the same day
+(read at 644067b): one address, two databases. Shops, goods, stock, customers, employees and receipt numbers are apart, and Primus has one
+shop, «Primus», whose receipts start at №1 again.
+
+**Kept apart on our side too.** `with division.use(PRIMUS):` changes three things together:
+
+| | Garmin | Primus |
+| --- | --- | --- |
+| Settings | `MG_SHOP_LOGIN` / `_PASSWORD`, `MG_SAP_WAREHOUSES`, `MG_SAP_CARD_CODE`, `MG_SALE_NEWS_ROLES` | `MG_PRIMUS_LOGIN` / `_PASSWORD`, `MG_PRIMUS_SAP_WAREHOUSES`, `MG_PRIMUS_SAP_CARD_CODE`, `MG_PRIMUS_SALE_NEWS_ROLES` (empty = nobody); `MG_SHOP_URL` is shared |
+| Tables | `mg_gate` … in `public` | the same six names in the schema `mg_primus` (`db.own_tables`: `SET LOCAL search_path`, per transaction). One of them missing → nothing is read or written, never Garmin's instead |
+| Mark in SAP | `MG-12`, `MG-12-R`, `MG-12 P1` | `MGP-12`, `MGP-12-R`, `MGP-12 P1`; a CHECK in each table refuses the other's mark |
+| Admin Bot | `/mgkirim`, `/mgsotuv` | `/mgkirim_primus`, `/mgsotuv_primus` (buttons `mgip:`, `mggp:`) |
+
+No query, rule or safeguard was written twice: goods in, drafts, returns, real invoices, payments, batch and serial numbers, exchanges are the
+same code. Each division has its own first-one-waits-for-✅ and its own brake: `wrong` at Primus doesn't stop Garmin.
+
+**Accounts** (checked 24.12 in SAP's chart from `get_accounts`: all exist, UZS, postable, not frozen, names fit):
+
+| Way of paying | Account |
+| --- | --- |
+| Cash / «999», taken by Giyosiddin | 50110 / 50111 |
+| Cash / «999», taken by Abdukarim | 50120 / 50121 |
+| Uzcard / Click / Payme | 57101 / 57155 / 57106 |
+| Bank transfer | 51110; MG marks it `sap_by_hand`, never sent |
+
+The cash lies with the person, not the shop: the account is found by the cashier's name, with MG's own pattern. Cash taken by anybody else, any
+other way of paying (Humo, Visa … have no account yet), or an account in MG that isn't the one above → the invoice waits for a person.
+
+**Different from Garmin:**
+
+* **Customers.** Primus sells to companies: 42 of its recent invoices went to 34 different named customers; `CP00425` «B2C Primus» is the walk-in one.
+  A receipt with a customer picked in MG stays a **draft** (`customer`): accounting picks SAP's customer. Without one it goes to
+  `MG_PRIMUS_SAP_CARD_CODE`.
+* **Prices.** BILLZ doesn't know Primus. 📥 brings SAP's quantities on inactive cards without a price; people set prices in MG.
+* **A warehouse belongs to one division.** One that is in both settings stops Primus (`whs_twice`), not Garmin.
+* **Salesperson.** SAP has «Махкамов Ғиёсиддин» and «Зунунов Абдукарим»; found by the same name pattern when the names don't match exactly.
+
+**Office program 8** serves both: it says `program: 8` in every call; the server gives it Primus's work only when Garmin has none, never both
+in one answer. Program 7 gets Garmin's work as before, Primus's receipts wait and `/mgsotuv_primus` says why.
+
+**Tried** 24.12 against MG 644067b, the real office program and a pretend SAP: seven stories, more than 70 random days with both divisions
+selling the same receipt numbers at once (lost answers, two office windows), and every earlier Garmin suite again. **Not yet against the real SAP.**
+
+**To be decided:** whether `CP00425` is right for walk-in buyers; whether warehouse **15** (Abdukarim's: 23 of the sales documents left from it) and **14**
+(Giyosiddin's: 5) belong here too, since sales leave from there today, not only from 01 / 07 / 08; accounts for Humo, Visa and the rest; who
+may return; who gets the sale messages; accounting's yes.
+
 ## A message for every sale (23.12, `integrations/mg_shop/sale_news.py`)
 
 The owner: «when sale happens OPS Manager needs to send notification … to Garmin Manager, Murod aka». Each new MG receipt → one message from OPS Manager
@@ -422,6 +471,10 @@ sales on credit, gift cards, cashback, a named customer, a seller not in SAP, of
 | `MG_SAP_WAREHOUSES` | `Abay=G.A._01,G.A._02,10,06;Minor=05` | MG shop names → SAP warehouses, a shop's main one first |
 | `MG_SAP_CARD_CODE` | | SAP walk-in customer (the shop's hand-made invoices mostly use «B2C клиенты») |
 | `MG_SAP_MODE` | `receipt` (default) / `daily` | |
+| `MG_PRIMUS_LOGIN` / `MG_PRIMUS_PASSWORD` | | a user made **inside Primus** (role Manager), never the owner's |
+| `MG_PRIMUS_SAP_WAREHOUSES` | `Primus=01,07,08` | never in `MG_SAP_WAREHOUSES` |
+| `MG_PRIMUS_SAP_CARD_CODE` | `CP00425` | Primus's walk-in customer |
+| `MG_PRIMUS_SALE_NEWS_ROLES` | | roles that hear of every Primus sale; empty = nobody |
 
 ## Questions before anything is posted (for the owner, accounting, the SAP partner)
 

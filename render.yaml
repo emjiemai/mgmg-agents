@@ -225,6 +225,18 @@ envVarGroups:
         sync: false
       - key: MG_SAP_CARD_CODE
         sync: false
+      # MG's Primus division (2026-12-24, mg_shop/division.py): same address, its own user, warehouses
+      # ("Primus=01,07,08") and SAP customer; the roles that hear of every sale (empty = nobody).
+      - key: MG_PRIMUS_LOGIN
+        sync: false
+      - key: MG_PRIMUS_PASSWORD
+        sync: false
+      - key: MG_PRIMUS_SAP_WAREHOUSES
+        sync: false
+      - key: MG_PRIMUS_SAP_CARD_CODE
+        sync: false
+      - key: MG_PRIMUS_SALE_NEWS_ROLES
+        sync: false
       # 1C (Бухгалтерия для Узбекистана on Clobus), OData, read-only
       # (integrations/onec/): the database's .../odata/standard.odata/ address
       # and the OData service user's login and password.

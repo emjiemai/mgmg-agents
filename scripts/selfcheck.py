@@ -17651,7 +17651,7 @@ def test_mg_stock_in_1222() -> None:
     check_true("/mgkirim before ▶️: only new documents, the opening stock first",
                "фақат шундан кейинги" in si.overview(None, shops, None, empty, (None, [], [])) and "⏸ Ўчиқ" in si.overview(None, shops, None, empty, (None, [], [])))
     mod = (root / "integrations" / "mg_shop" / "stock_in.py").read_text(encoding="utf-8")
-    check_true("documents MG itself made in SAP never come back", "!~ '^(MG( #|-)|EMG pos #)'" in mod)
+    check_true("documents MG itself made in SAP never come back", "!~ '^(MG( #|P?-)|EMG pos #)'" in mod)
     check_true("one run at a time, across instances", "pg_try_advisory_xact_lock" in mod)
     check("every reason has its words", sorted(set(re.findall(r'"(shop_move|no_card|not_for_sale|barcode_twice|barcode_other|sku_twice|'
                                                              r'not_a_product|mg_refused|no_price|draft_left)"', mod)) - set(si.HOLDS)), [])
@@ -18371,7 +18371,7 @@ def test_mg_returns_1224() -> None:
     trial = js[js.index("if (has('try-return'))"):js.index("if (has('try-numbers'))")]
     check("--try-return: only its own drafts, all deleted again, and one saved search; nothing real", (sorted(set(re.findall(r"sap\('(?!GET)(\w+)', [`'](\w+)", trial))), "MG-TRY" in trial, re.search(r"SaveDraft|IncomingPayments|real: true|refund: true", trial)),
           ([("DELETE", "Drafts"), ("PATCH", "Drafts"), ("POST", "Drafts"), ("POST", "SQLQueries")], True, None))
-    check("...and a trial payment draft an earlier sale left: only one with exactly our mark", re.findall(r"filter\(\(m\) => /(.+?)/\.test", trial), [r"^MG-\d{1,9}(-R)? P\d+$"])
+    check("...and a trial payment draft an earlier sale left: only one with exactly our mark", re.findall(r"filter\(\(m\) => /(.+?)/\.test", trial), [r"^MGP?-\d{1,9}(-R)? P\d+$"])
     known = re.search(r"const KNOWN = \['(\w+)', '[^']*', '([^']*)'\]", js)
     check("...which only reads, and only the two trials ever make one", (known[1], re.findall(r'"(O\w{3})"', known[2]), known[2].startswith("SELECT ") and not re.search(r"(?i)insert|update|delete|;", known[2]),
                                                                          [m.start() > js.index("if (has('try-return'))") for m in re.finditer("search: true", js)]), ("MGMG_SOLD_1", ["OSRN"], True, [True, True]))
@@ -18538,8 +18538,8 @@ def test_mg_gate_returns_1222() -> None:
 
     script = root / "scripts" / "mg-setup" / "mg-sales-gate.mjs"
     js = script.read_text(encoding="utf-8")
-    check("office program: it says which one it is", (re.findall(r"take: true, program: (\d+), numbers: able \}", js), finish.BACK_PROGRAM > finish.SERIAL_PROGRAM > finish.NUMBERS_PROGRAM > finish.PROGRAM > gate.PROGRAM),
-          ([str(finish.BACK_PROGRAM)], True))
+    check("office program: it says which one it is", (re.findall(r"JSON\.stringify\(\{ program: (\d+), \.\.\.body \}\)", js), gate.DIVISIONS_PROGRAM > finish.BACK_PROGRAM > finish.SERIAL_PROGRAM > finish.NUMBERS_PROGRAM > finish.PROGRAM > gate.PROGRAM),
+          ([str(gate.DIVISIONS_PROGRAM)], True))
     check("...only drafts are ever deleted", re.findall(r"'DELETE', ([^,)]+)", js), ["`Drafts(${mine}", "`Drafts(${drafts[0]}", "`PaymentDrafts(${n}", "`PaymentDrafts(${n}"]
           + ["`Drafts(${n}"] * 4)  # the last four: the two trials' own (MG-TRY)
     bank, card = {"sap_by_hand": 1}, {"sap_by_hand": 0}
@@ -18611,6 +18611,227 @@ console.log(JSON.stringify({
             ("a new document goes in as before", "fresh", ["landed", "draft", None, ["POST Drafts"]]),
             ("never without lines", "empty", ["failed", None, None, []])):
         check(f"...{name}", got.get(key), want)
+
+
+def test_mg_primus_1224() -> None:
+    """24.12.2026, the owner: «we need to build for Primus too. sklad nomerlari: primus: 01 07 08», the accounts from Shaxzod. MG was split into
+    two databases that day; ours are apart too (mg_shop/division.py). Run end to end the same day against MG 644067b, the real office program and a
+    pretend SAP: seven stories and over 70 random days with both divisions selling at once, plus every earlier Garmin suite, unchanged."""
+    print("MG's Primus division: goods, sales, money, returns (24.12.2026)")
+    import ast
+    import asyncio
+    import contextlib
+    import json
+    import shutil
+    import subprocess
+    from unittest.mock import patch
+
+    import httpx
+
+    from integrations.common import db
+    from integrations.common.config import settings
+    from integrations.mg_shop import client as mg_client
+    from integrations.mg_shop import division, finish, gate, give_back, opening, sale_news, sap_drafts, stock_in
+
+    root = Path(__file__).resolve().parents[1]
+    PR, GA = division.PRIMUS, division.GARMIN
+    mods = {p.name: p.read_text(encoding="utf-8") for p in (root / "integrations" / "mg_shop").glob("*.py")}
+
+    # ---- which division
+    check("without «use» it is Garmin; inside it is Primus, tables and all; afterwards Garmin again, also after an error", (division.now().key, db._own.get()), ("garmin", None))
+    with contextlib.suppress(ZeroDivisionError), division.use(PR):
+        check("...inside", (division.now().key, db._own.get()), ("primus", ("mg_primus", division.TABLES)))
+        1 / 0
+    check("...after", (division.now().key, db._own.get()), ("garmin", None))
+
+    async def side_by_side() -> list:
+        async def one(d) -> str:
+            with division.use(d):
+                await asyncio.sleep(0)
+                return division.now().key
+        return await asyncio.gather(*(one(d) for d in (PR, GA, PR)))
+    check("two at the same time don't disturb each other", asyncio.run(side_by_side()), ["primus", "garmin", "primus"])
+    check("the settings are read through the division only", [n for n, t in mods.items() if n != "division.py" and re.search(
+        r"settings\.mg_(shop_login|shop_password|sap_warehouses|sap_card_code|sale_news_roles|primus)", t)], [])
+    fields = type(settings).model_fields
+    check("every setting it names exists, and none is shared", ([f for d in division.ALL for f in d.fields.values() if f not in fields], len({f for d in division.ALL for f in d.fields.values()})), ([], 10))
+    env = (root / "render.yaml").read_text(encoding="utf-8")
+    check_true("they are in render.yaml, typed by hand; Primus's sale messages go to nobody by default", all(f"- key: {PR.env(x)}\n        sync: false" in env for x in PR.fields) and fields["mg_primus_sale_news_roles"].default == "")
+    kept = division.Own(float)
+    kept.here = 5.0
+    with division.use(PR):
+        first = kept.here
+        kept.here = 7.0
+    check("what is kept between rounds is kept apart", (first, kept.here, dict(kept)), (0.0, 5.0, {"garmin": 5.0, "primus": 7.0}))
+    check_true("...the MG session, the last look, the goods held", all(isinstance(x, division.Own) for x in (gate.OneSignIn.mg, gate._LAST_LOOK, sale_news.SignIn.mg, sale_news._ONE, sale_news._LAST_LOOK, stock_in._held_tried)))
+    check("the locks are apart too", len({k + d.lock for k in (gate.LOCK_KEY, stock_in.LOCK_KEY) for d in division.ALL}), 4)
+
+    # ---- the tables
+    sent: list[str] = []
+
+    class Conn:
+        def __init__(self, n: int) -> None: self.n = n
+        async def execute(self, sql, args=None):
+            sent.append(sql)
+            return self
+        async def fetchone(self): return {"n": self.n}
+
+    class Pool:
+        def __init__(self, n: int) -> None: self.n = n
+        @contextlib.asynccontextmanager
+        async def connection(self): yield Conn(self.n)
+
+    async def through(n: int, d) -> str:
+        async def pool(): return Pool(n)
+        db._own_ready.clear()
+        sent.clear()
+        with patch.object(db, "get_pool", pool), division.use(d):
+            try:
+                async with db.connection() as conn:
+                    await conn.execute("UPDATE mg_gate SET x = 1")
+            except RuntimeError:
+                return "stopped"
+            finally:
+                db._own_ready.clear()
+        return " | ".join(s for s in sent if "pg_tables" not in s)
+    check("Primus: its own tables first, for that transaction only; one table missing = nothing at all, never Garmin's; Garmin's queries as they were",
+          [asyncio.run(through(n, d)) for n, d in ((6, PR), (5, PR), (0, GA))],
+          ["SET LOCAL search_path TO mg_primus, public | UPDATE mg_gate SET x = 1", "stopped", "UPDATE mg_gate SET x = 1"])
+    schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    block = schema[schema.index("CREATE SCHEMA IF NOT EXISTS mg_primus;"):]
+    check("the schema copies the same six, after all of Garmin's columns", (sorted(re.findall(r"'(mg_\w+)'", block.split("ARRAY[")[1].split("]")[0])), "ALTER TABLE mg_g" in block, "LIKE public.%I INCLUDING ALL" in block), (sorted(division.TABLES), False, True))
+    check_true("a receipt can't stand among the other division's", "CHECK (ref LIKE 'MG-%')" in block and "mg_primus.mg_gate ADD CONSTRAINT mg_gate_primus_mark CHECK (ref LIKE 'MGP-%')" in block)
+    used = {t for n, src in mods.items() if n != "division.py" for t in re.findall(r"(?:FROM|INTO|UPDATE|JOIN) (mg_\w+)", src)}
+    check("no table of this package is left out", sorted(used - set(division.TABLES) - {"mg_sap_drafts"}), [])
+
+    # ---- the receipt in SAP
+    m = sap_drafts.Mapping({"9": "PK"}, frozenset({"PK"}), {"primus": ("01", "07", "08")}, frozenset({"01", "07", "08"}), "CP", {"махкамов ғиёсиддин": 1, "зунунов абдукарим": 3}, stock={("PK", "01"): 2, ("PK", "07"): 40})
+    r = {"id": "x", "number": 12, "at": "2026-12-24T09:00:00Z", "shop": "Primus", "cashier": "G'iyosiddin", "payments": [], "items": [{"kind": "sale", "product_id": "1", "qty": 5, "total": 600_000, "seller": "G'iyosiddin"}]}
+    with division.use(PR):
+        d = sap_drafts.receipt_drafts(r, {"1": {"id": "1", "barcode": "9", "name": "PK"}}, m)[0]
+    check("MGP-12, from the warehouse that has it, under SAP's own salesperson", (d.payload["NumAtCard"], d.payload["DocumentLines"][0]["WarehouseCode"], d.payload.get("SalesPersonCode"), d.payload["CardCode"]), ("MGP-12", "07", 1, "CP"))
+    check("Garmin's mark is as it was", sap_drafts.receipt_drafts(r, {"1": {"id": "1", "barcode": "9", "name": "PK"}}, m)[0].payload["NumAtCard"], "MG-12")
+    check("a mark belongs to one division", [(x, [d.key for d in division.ALL if d.owns(x)]) for x in ("MG-1", "MGP-1", "MG-1-R", "MGP-1-R", "X-1")],
+          [("MG-1", ["garmin"]), ("MGP-1", ["primus"]), ("MG-1-R", ["garmin"]), ("MGP-1-R", ["primus"]), ("X-1", [])])
+    check("what our server takes back from the office", [bool(gate.REF.match(x)) for x in ("MG-1", "MGP-1", "MGP-12-R", "MGPP-1", "MGP-", "MGP-1; x", "XMGP-1")], [True, True, True, False, False, False, False])
+
+    # ---- the money
+    def paid(d, cashier: str, *ways: tuple[str, int, str | None], items=(("sale", 0),), **more) -> tuple:
+        total = sum(a for _, a, _ in ways)
+        rec = {"shop": "Primus" if d is PR else "Abay", "cashier": cashier, "gift": 0, "cashback_used": 0, "debt": None, "items": [{"kind": k, "total": t or total} for k, t in items],
+               "payments": [{"name": n, "amount": a, "sap_account": s} for n, a, s in ways], **more}
+        with division.use(d):
+            got, why, names = finish.payments(rec, None, "sale", len(items) > 1)
+        return [(p["account"], p["side"], p["amount"]) for p in got] or (why, names)
+    giy, abd = "G'iyosiddin", "Абдукарим"
+    check("Giyosiddin's cash and «999», Uzcard, Click, Payme", paid(PR, giy, ("Cash", 1, "50110"), ("Cash 999", 2, "50111"), ("Uzcard", 3, "57101"), ("Click", 4, "57155"), ("Payme", 5, "57106")),
+          [("50110", "cash", 1), ("50111", "cash", 2), ("57101", "transfer", 3), ("57155", "transfer", 4), ("57106", "transfer", 5)])
+    check("Abdukarim's", paid(PR, abd, ("Cash", 1, "50120"), ("Cash 999", 2, "50121")), [("50120", "cash", 1), ("50121", "cash", 2)])
+    check("one's cash into the other's account, cash of somebody without one, Garmin's accounts, no account: a person's", [
+        paid(PR, giy, ("Cash", 1, "50120")), paid(PR, "Yangi odam", ("Cash", 1, "50110")), paid(PR, "Yangi odam", ("Cash", 1, None)), paid(PR, giy, ("Uzcard", 1, "57221")), paid(PR, giy, ("Cash", 1, "50210")),
+        paid(PR, giy, ("Humo", 1, None)), paid(PR, giy, ("Visa", 1, "57223")), paid(PR, "Giyosiddin Abdukarim", ("Cash", 1, "50110"))],
+        [("account", [x]) for x in ("Cash", "Cash", "Cash", "Uzcard", "Cash", "Humo", "Visa", "Cash")])
+    check("a card payment needs no cash account", paid(PR, "Yangi odam", ("Uzcard", 7, "57101")), [("57101", "transfer", 7)])
+    check("a customer picked in MG: accounting's at Primus, as before at Garmin", (paid(PR, giy, ("Cash", 1, "50110"), customer="Mehmonxona"), paid(GA, "Ali", ("Cash", 1, "50210"), customer="Ali")), (("customer", []), [("50210", "cash", 1)]))
+    check_true("...said in words", "мижоз" in finish.WHY["customer"])
+    check("Garmin's own accounts are what they were", (finish.CASH, len(finish.ACCOUNTS), paid(GA, giy, ("Cash", 1, "50110"))),
+          ({("abay", "cash"): "50210", ("abay", "cash 999"): "50211", ("minor", "cash"): "50220", ("minor", "cash 999"): "50221"}, 9, ("account", ["Cash"])))
+    check("an exchange goes over the cash of the one who made it; without such cash a person's", [
+        paid(PR, w, ("Uzcard", 40, "57101"), items=(("sale", 120), ("return", 80))) for w in (giy, "Yangi odam")], [[("57101", "transfer", 40), ("50110", "cash", 80)], ("account", [])])
+
+    # ---- MG itself
+    seen: list[httpx.Request] = []
+
+    def mg(boot: dict):
+        def answer(q: httpx.Request) -> httpx.Response:
+            seen.append(q)
+            return httpx.Response(200, json=boot if q.url.path == "/api/boot" else {"ok": True})
+        return httpx.MockTransport(answer)
+
+    async def ask(d, boot: dict) -> str:
+        seen.clear()
+        with division.use(d):
+            async with mg_client.MgShopClient("https://mg.test", "u", "p", transport=mg(boot)) as c:
+                try:
+                    await c.boot()
+                except mg_client.MgShopError as exc:
+                    return str(exc)
+        return ",".join(sorted({q.headers.get("x-division", "-") for q in seen}))
+    shops = {"shops": [], "user": {}}
+    check("Primus asks as Primus; Garmin's requests carry nothing new; the other division's answer is refused; an MG from before the split is Garmin's",
+          [asyncio.run(ask(d, b)) for d, b in ((PR, {**shops, "division": "primus"}), (GA, {**shops, "division": "garmin"}), (GA, shops), (PR, {**shops, "division": "garmin"}), (GA, {**shops, "division": "primus"}), (PR, shops))],
+          ["primus", "-", "-", "бу логин MG'нинг Primus бўлимида очилмаган", "бу логин MG'нинг Garmin бўлимида очилмаган", "бу логин MG'нинг Primus бўлимида очилмаган"])
+    with patch.object(settings, "mg_sap_warehouses", "Abay=G.A._01,06;Minor=05"):
+        check("a warehouse can't be in a shop of both", (PR.also_garmins(["01", "05", "06"]), PR.also_garmins(["01", "07", "08"]), GA.also_garmins(["05"])), (["05", "06"], [], []))
+    check_true("...neither for goods nor for sales", all("also_garmins" in mods[n] for n in ("gate.py", "stock_in.py")) and all("whs_twice" in x for x in (gate.STOPS, stock_in.STOPS)))
+    with division.use(PR):
+        prices, lost = asyncio.run(opening._billz({"primus": ("01",)}, None))
+    check("opening stock: BILLZ isn't asked about Primus, a person sets the prices", ({k: (v.barcode, v.sku) for k, v in prices.items()}, lost), ({"primus": ({}, {})}, []))
+
+    # ---- one office program, two divisions
+    calls: list = []
+
+    def parts(garmin_docs: list, fail: bool = False):
+        async def one(body, program, give):
+            here = division.now().key
+            calls.append((here, [x["ref"] for x in body["results"]], [x["ref"] for x in body["finished"]], give))
+            if here == "primus" and fail:
+                raise RuntimeError("no table")
+            return {"ok": True, "enabled": here == "primus", "docs": garmin_docs if here == "garmin" else (["P"] if give else []), "finish": [], "waiting": 1, "places": ["05"] if here == "garmin" else ["01", "05"]}
+        return patch.object(gate, "_exchange", one)
+
+    def talk(body: dict, garmin_docs: list | None = None, fail: bool = False) -> dict:
+        calls.clear()
+        with parts(garmin_docs or [], fail):
+            return asyncio.run(gate.exchange(body))
+    told = {"results": [{"ref": "MG-1", "state": "landed"}, {"ref": "MGP-1", "state": "landed"}], "finished": [], "take": True}
+    a = talk({**told, "program": 8})
+    check("each hears of its own receipts only; with nothing from Garmin, Primus's work is given", (calls, a["docs"], a["enabled"], a["gates"], a["waiting"], a["places"]),
+          ([("garmin", ["MG-1"], [], True), ("primus", ["MGP-1"], [], True)], ["P"], True, {"garmin": False, "primus": True}, 2, ["01", "05"]))
+    a = talk({**told, "program": 8}, ["G"])
+    check("Garmin's work first, never both in one answer", (a["docs"], calls[1][3]), (["G"], False))
+    a = talk({"take": True, "program": finish.BACK_PROGRAM}, ["G"])
+    check("the program that runs today gets Garmin's, as before", (a, [c[0] for c in calls]), ({"ok": True, "enabled": False, "docs": ["G"], "finish": [], "waiting": 1, "places": ["05"]}, ["garmin"]))
+    a = talk({**told, "program": 8}, ["G"], fail=True)
+    check("Primus failing takes nothing from Garmin's answer", (a["ok"], a["docs"]), (True, ["G"]))
+
+    async def rounds() -> list:
+        done: list[str] = []
+
+        async def one() -> None:
+            done.append(division.now().key)
+            if len(done) == 1:
+                raise RuntimeError("Garmin's round failed")
+        await division.each(one, lambda d, exc: done.append(f"{d.key}: {type(exc).__name__}"))
+        return done
+    check("the 5-minute rounds: one that fails doesn't keep the other", asyncio.run(rounds()), ["garmin", "garmin: RuntimeError", "primus"])
+    check_true("...goods, sales and sale messages all go round both", all("division.each(" in mods[n] for n in ("stock_in.py", "gate.py", "sale_news.py")))
+
+    # ---- what the admin sees
+    literal = [x.value for n, src in mods.items() if n != "division.py" for x in ast.walk(ast.parse(src)) if isinstance(x, ast.Constant) and isinstance(x.value, str)]
+    check("every Garmin word with a Primus one is still in the texts (a changed text would slip through)", [old for old, _ in PR.say if not any(old in x for x in literal)], [])
+    asks = [gate.ASK, *finish.ASK.values(), opening.ASK]
+    check("Garmin's questions are untouched", [GA.message(x) for x in asks], asks)
+    ours = "\n".join(PR.message(x) for x in asks)
+    check("Primus's name no Garmin account, shop, watch or BILLZ price", re.findall(r"502\d\d|5722\d|Abay|Minor|G\.A|соат\w*|BILLZ'дан", ours), re.findall("соатгача", ours))
+    check_true("...say its own, and which division it is", all(x in ours for x in ("50110", "50120", "57101", "57155", "57106", "нархсиз")) and ours.count("<b>PRIMUS</b>") == len(asks))
+    check("commands and settings of its own", PR.words("/mgsotuv /mgkirim MG_SAP_WAREHOUSES MG_SAP_CARD_CODE MG_SHOP_LOGIN MG_SHOP_URL"),
+          "/mgsotuv_primus /mgkirim_primus MG_PRIMUS_SAP_WAREHOUSES MG_PRIMUS_SAP_CARD_CODE MG_PRIMUS_LOGIN MG_SHOP_URL")
+    boards = [gate.ask_buttons(), gate.buttons(None), stock_in.buttons(None), opening.ask_buttons(), finish.ask_buttons("askpay", "mgg")]
+    check("its buttons answer for it, Garmin's for Garmin", ({b["callback_data"].split(":")[0] for k in boards for row in PR.keys(k)["inline_keyboard"] for b in row}, [GA.keys(k) for k in boards] == boards), ({"mggp", "mgip"}, True))
+    check_true("Telegram takes the longest", len(f"mggp:{give_back.WHO}" + "0" * 36) <= 64)
+    admin = (root / "integrations" / "org_bot" / "admin.py").read_text(encoding="utf-8")
+    check("Admin Bot knows them", [x for x in (*gate.PRIMUS_COMMANDS, *stock_in.PRIMUS_COMMANDS, "mggp", "mgip") if f'"{x}"' not in admin], [])
+    mg_part = admin[admin.index("def _mg_words("):admin.index("async def _show_focus_plan(")]
+    check("no MG screen is shown without its division", re.findall(r"_edit\(callback, (?!\*_mg_words\()[^\n]+", mg_part), [])
+
+    # ---- the office program
+    js = (root / "scripts" / "mg-setup" / "mg-sales-gate.mjs").read_text(encoding="utf-8")
+    check("it takes both marks and nothing else; plain ASCII", (re.findall(r"/\^MG(?!P\?)[^/]*/", js), js.isascii()), ([], True))
+    if node := shutil.which("node"):
+        rules = re.findall(r"(?:SALE|BACK) = \{ ref: (/[^/]+/)", js) + [re.search(r"if \(!(/\^MGP[^/]+/)\.test\(ref\)", js)[1]]
+        out = subprocess.run([node, "-e", f"console.log(JSON.stringify([{','.join(rules)}].map((r) => ['MG-1','MGP-1','MG-1-R','MGP-1-R','MGPP-1','XMG-1','MGP-1 P1'].filter((x) => r.test(x)))))"], capture_output=True, text=True, timeout=30)
+        check("...a sale, a return, either", json.loads(out.stdout), [["MG-1", "MGP-1"], ["MG-1-R", "MGP-1-R"], ["MG-1", "MGP-1", "MG-1-R", "MGP-1-R"]])
 
 
 def test_mg_opening_1222() -> None:
@@ -19030,6 +19251,7 @@ def main() -> int:
         test_mg_finish_1223,
         test_mg_numbers_1223,
         test_mg_returns_1224,
+        test_mg_primus_1224,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

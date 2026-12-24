@@ -34,6 +34,9 @@ older one, it looks again.
 States: held (something is missing: the reason, tried again every round) → waiting → sending → landed / failed (SAP said
 no; 🔁 tries again); linked and void = a return on its way / nothing of it goes to SAP (also: paid by bank transfer). Only receipts made after ▶️. Admin Bot
 sees counts, item names and SAP's words — never a sum.
+
+Two divisions since 2026-12-24 (``division.py``): the same for Primus, on ``/mgsotuv_primus``, with switches and tables of its own. One office
+program serves both; an answer to it holds the work of one of them, Garmin's first.
 """
 
 from __future__ import annotations
@@ -49,17 +52,17 @@ from typing import Any, Callable
 
 import httpx
 
-from integrations.common.config import settings
 from integrations.common.logging_setup import setup_logging
-from integrations.mg_shop import finish, sap_drafts
+from integrations.mg_shop import division, finish, sap_drafts
 from integrations.mg_shop.client import MgShopClient, MgShopError, configured
 
 log = setup_logging("mg_gate")
 
 AGENT = "mg-sales-gate"
 COMMANDS = ("/mgsotuv", "/мгсотув")
-SWITCH_PREFIX = "mgg"      # mgg:ask / new / on / off / retry / show
-LOCK_KEY = 4_220_123
+PRIMUS_COMMANDS = ("/mgsotuv_primus", "/мгсотув_примус")
+SWITCH_PREFIX = "mgg"      # mgg:ask / new / on / off / retry / show (Primus: mggp, division.keys)
+LOCK_KEY = 4_220_123       # + division.lock
 WINDOW_DAYS = 14           # receipts are looked for this far back (an offline sale can come in days later)
 READS_PER_RUN = 60         # receipts read one by one per round: MG is a small server that also serves the tills
 TAKE = 5                   # documents given to the office program at once
@@ -68,8 +71,10 @@ MAX_TRIES = 5
 LOOK_SECONDS = 15          # not more often, however many times the office program asks
 SILENT_MINUTES = 45        # documents wait and the office program hasn't asked for this long → the admin is told once
 OBJECT_CODES = {"invoice": "13", "credit_note": "14"}  # SAP: A/R invoice, A/R credit memo
-REF = re.compile(r"^MG-\d{1,9}(-R)?$")
+REF = re.compile(r"^MGP?-\d{1,9}(-R)?$")  # of any division
 PROGRAM = 2                # the office program that can take its own draft out of SAP; an older one gets only new documents
+NOT_KNOWN_THERE = "⚠️ Офисдаги дастур эски бўлса, бу чекларни олмайди: янги mg-sales-gate.mjs ни (8-версия) қўйинг."
+DIVISIONS_PROGRAM = 8      # ... that knows Primus's receipts (MGP-…); an older one gets Garmin's only
 RESULTS = ("landed", "failed", "gone", "missing", "by_hand")
 BANK = "bank"              # paid by bank transfer: accounting enters the whole receipt by hand (MG's «sap_by_hand», 23.12)
 HANDS_OFF = ("missing", "by_hand")  # accounting dealt with this sale by hand: nothing about it is sent any more
@@ -85,6 +90,7 @@ STOPS = {
     "rights": "MG фойдаланувчисида ҳуқуқ етишмайди. MG → Settings → роль: «View all sales» белгилансин",
     "mg_sap_on": "MG'нинг ўз SAP юборувчиси ёқиқ: сотув SAP'га икки марта тушарди. Ўчирилсин",
     "no_shop": "MG'да бундай дўкон топилмади (MG_SAP_WAREHOUSES)",
+    "whs_twice": "Бу SAP омбори Garmin дўконига ҳам ёзилган (MG_SAP_WAREHOUSES)",
     "number_twice": "Бу чек рақами SAP'га аввал юборилган, лекин MG'да бошқа чек. Улар юборилмади, қўлда текширилсин",
 }
 
@@ -98,11 +104,11 @@ class Result:
 
 
 def missing_settings() -> list[str]:
-    out = []
-    if not sap_drafts.parse_warehouses(settings.mg_sap_warehouses):
-        out.append("MG_SAP_WAREHOUSES")
-    if not settings.mg_sap_card_code.strip():
-        out.append("MG_SAP_CARD_CODE")
+    here, out = division.now(), []
+    if not sap_drafts.parse_warehouses(here.warehouses):
+        out.append(here.env("warehouses"))
+    if not here.card_code:
+        out.append(here.env("card_code"))
     return out
 
 
@@ -192,7 +198,10 @@ async def _stop_reason(mg: MgShopClient) -> tuple[str | None, list[str]]:
     if not user.get("is_owner") and "sales.history" not in (user.get("permissions") or []):
         return "rights", []
     names = {str(s["name"]).strip().lower() for s in boot["shops"]}
-    lost = [s for s in sap_drafts.parse_warehouses(settings.mg_sap_warehouses) if s not in names]
+    shops = sap_drafts.parse_warehouses(division.now().warehouses)
+    if both := division.now().also_garmins(sap_drafts.all_warehouses(shops)):
+        return "whs_twice", both
+    lost = [s for s in shops if s not in names]
     return ("no_shop", lost) if lost else (None, [])
 
 
@@ -213,18 +222,18 @@ class OneSignIn:
     """The same MG session for every look: asking every 20 seconds must not mean signing in every 20 seconds. Used under
     ``LOCK_KEY``, so by one round at a time. After any error the next round signs in again."""
 
-    mg: MgShopClient | None = None
+    mg = division.Own(lambda: None)
 
     async def __aenter__(self) -> MgShopClient:
-        if OneSignIn.mg is None:
+        if self.mg.here is None:
             mg = MgShopClient()
             await mg.__aenter__()
-            OneSignIn.mg = mg
-        return OneSignIn.mg
+            self.mg.here = mg
+        return self.mg.here
 
     async def __aexit__(self, exc_type: Any, *exc: Any) -> None:
-        if exc_type is not None and OneSignIn.mg is not None:
-            mg, OneSignIn.mg = OneSignIn.mg, None
+        if exc_type is not None and self.mg.here is not None:
+            mg, self.mg.here = self.mg.here, None
             await mg.__aexit__(None, None, None)
 
 
@@ -238,7 +247,7 @@ async def collect(client: Callable[[], Any] = OneSignIn, newest_only: bool = Fal
     if not sw or not sw["enabled"]:
         return Result("off")
     async with connection() as conn:
-        row = await (await conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS ok", (LOCK_KEY,))).fetchone()
+        row = await (await conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS ok", (LOCK_KEY + division.now().lock,))).fetchone()
         if not row["ok"]:
             return Result("busy")
         if not configured():
@@ -288,14 +297,14 @@ async def collect(client: Callable[[], Any] = OneSignIn, newest_only: bool = Fal
             return Result("unreachable", [type(exc).__name__ if isinstance(exc, httpx.HTTPError) else str(exc)])
 
 
-_LAST_LOOK = [0.0]
+_LAST_LOOK = division.Own(float)
 
 
 async def look() -> None:
     """The office program asked: is there a new receipt in MG? Whatever goes wrong here, the 5-minute round repeats and says."""
-    if time.monotonic() - _LAST_LOOK[0] < LOOK_SECONDS:
+    if time.monotonic() - _LAST_LOOK.here < LOOK_SECONDS:
         return
-    _LAST_LOOK[0] = time.monotonic()
+    _LAST_LOOK.here = time.monotonic()
     try:
         await collect(newest_only=True)
     except Exception as exc:  # noqa: BLE001 — the documents already waiting must still go out
@@ -319,7 +328,7 @@ async def _keep(receipt: dict[str, Any], original: dict[str, Any] | None, produc
     from integrations.common.db import connection
 
     async with connection() as conn:
-        returns = await _taken(conn, f"MG-{receipt['number']}")  # a held sale is built again: without what came back since
+        returns = await _taken(conn, f"{division.now().mark}-{receipt['number']}")  # a held sale is built again: without what came back since
         for d in sap_drafts.receipt_drafts(kept(receipt, returns), products, mapping):
             body = sap_draft(d, receipt, original)
             old = await _one(conn, "SELECT receipt_id, state FROM mg_gate WHERE ref = %s", body["NumAtCard"])
@@ -412,9 +421,10 @@ async def _take_out(conn: Any, sale: dict[str, Any], original: dict[str, Any], r
 # ------------------------------------------------------------------------------- the office program (POST /webhooks/mg-gate)
 
 async def exchange(body: dict[str, Any]) -> dict[str, Any]:
-    """The office program's one call: what it did last time, and what to do next (nothing while the gate is off)."""
-    from integrations.common.db import connection, log_action
+    """The office program's one call: what it did last time, and what to do next (nothing while the gate is off).
 
+    One answer holds the work of one division: Primus's only when Garmin has none, and only for a program that knows its receipts. Whatever
+    goes wrong with Primus never reaches Garmin's answer; an answer about a Primus sale that gets lost so is asked for again, like any other."""
     results, finished, program = body.get("results") or [], body.get("finished") or [], body.get("program") or 1
     if not isinstance(results, list) or len(results) > 50 or not isinstance(program, int):
         return {"ok": False, "error": "results must be a short list"}
@@ -424,7 +434,28 @@ async def exchange(body: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": "bad result"}
     if not isinstance(finished, list) or len(finished) > 50 or not all(finish.good(r) for r in finished):
         return {"ok": False, "error": "bad result"}
-    if body.get("take"):
+    mine = lambda d: {**body, "results": [r for r in results if d.owns(r["ref"])], "finished": [r for r in finished if d.owns(r["ref"])]}  # noqa: E731
+    answer = await _exchange(mine(division.GARMIN), program, True)
+    if program < DIVISIONS_PROGRAM and not any(division.PRIMUS.owns(r["ref"]) for r in [*results, *finished]):
+        return answer
+    answer["gates"] = {division.GARMIN.key: answer["enabled"]}
+    with division.use(division.PRIMUS) as primus:
+        try:
+            other = await _exchange(mine(primus), program, not answer["docs"] and not answer["finish"])
+        except Exception as exc:  # noqa: BLE001
+            log.error("mg gate: Primus's part failed: {}", type(exc).__name__)
+            return answer
+    return {"ok": True, "enabled": answer["enabled"] or other["enabled"], "gates": answer["gates"] | {primus.key: other["enabled"]},
+            "docs": answer["docs"] or other["docs"], "finish": answer["finish"] or other["finish"], "waiting": answer["waiting"] + other["waiting"],
+            "places": sorted({*answer["places"], *other["places"]})}
+
+
+async def _exchange(body: dict[str, Any], program: int, give: bool) -> dict[str, Any]:
+    """One division's part. ``give`` = False: its answers are taken, but nothing new is handed out this time."""
+    from integrations.common.db import connection, log_action
+
+    results, finished, take = body["results"], body["finished"], give and bool(body.get("take"))
+    if take:
         await look()
     async with connection() as conn:
         asks = bool(body.get("take"))  # numbers: this program can look batch and serial numbers up in SAP
@@ -435,7 +466,7 @@ async def exchange(body: dict[str, Any]) -> dict[str, Any]:
         ended = [x for x in [await finish.settle(conn, r) for r in finished] if x]
         docs: list[dict[str, Any]] = []
         jobs: list[dict[str, Any]] = []
-        if sw and sw["enabled"] and body.get("take"):
+        if sw and sw["enabled"] and take:
             await conn.execute("UPDATE mg_gate SET state = 'failed', error = %s, told = FALSE, "
                                "updated_at = now() WHERE state = 'sending' AND tries >= %s "
                                "AND updated_at < now() - make_interval(mins => %s)", (NO_ANSWER, MAX_TRIES, RESEND_MINUTES))
@@ -460,7 +491,7 @@ async def exchange(body: dict[str, Any]) -> dict[str, Any]:
             await log_action(agent=AGENT, action=action, target_system="sap", status="failure" if {"failed", "wrong"} & set(counts) else "success",
                              run_id=uuid.uuid4(), mode="write", payload=counts)
     return {"ok": True, "enabled": bool(sw and sw["enabled"]), "docs": docs, "finish": jobs, "waiting": left["n"],
-            "places": sap_drafts.all_warehouses(sap_drafts.parse_warehouses(settings.mg_sap_warehouses))}
+            "places": sap_drafts.all_warehouses(sap_drafts.parse_warehouses(division.now().warehouses))}
 
 
 def _only_moved(row: dict[str, Any]) -> bool:
@@ -561,7 +592,12 @@ def problem_lines(rows: list[dict[str, Any]]) -> list[str]:
 
 
 async def tick() -> None:
-    """The API loop's round (5 min). The admin hears only what needs a person, once."""
+    """The API loop's round (5 min), each division by itself."""
+    await division.each(_tick, lambda d, exc: log.error("MG → SAP sales failed ({}): {}", d.key, type(exc).__name__))
+
+
+async def _tick() -> None:
+    """The admin hears only what needs a person, once."""
     from integrations.common.db import execute, fetch_all, fetch_one
     from integrations.common.timeutil import now_local
     from integrations.org_bot.admin import tell_admin
@@ -591,7 +627,7 @@ async def tick() -> None:
             await execute("UPDATE mg_gate_switch SET silent_told = TRUE")
             parts.append(f"• Офис компьютеридаги дастур ишламаяпти: {late['n']} ҳужжат кутмоқда. mg-sales-gate.mjs ишга туширилсин.")
     if parts:
-        await tell_admin("🧾 <b>MG → SAP: сотувлар</b>\n" + "\n".join(parts), run_id)
+        await tell_admin(division.now().message("🧾 <b>MG → SAP: сотувлар</b>\n" + "\n".join(parts)), run_id)
 
 
 ASK = ("🧾 <b>MG → SAP: сотувлар дарвозаси</b>\n"
@@ -645,6 +681,8 @@ def overview(sw: dict[str, Any] | None, counts: dict[str, int], problems: list[d
             lines.append(f"Товари қайтгани учун SAP'да ҳужжати йўқ сотувлар: {counts['void']}")
         if on and sw["seen_at"] and sw["program"] < PROGRAM:
             lines.append(OLD_PROGRAM + ".")
+        if on and not sw["seen_at"] and division.now() is not division.GARMIN:
+            lines.append(NOT_KNOWN_THERE)
         if on and ends:
             lines += finish.status_lines(sw, ends, stamp)
     lines += problem_lines(problems) + finish.number_lines(numberless or [])

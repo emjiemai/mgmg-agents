@@ -27,8 +27,8 @@ from datetime import date, timedelta
 from html import escape
 from typing import Any, Awaitable, Callable, Iterable
 
-from integrations.common.config import settings
 from integrations.common.logging_setup import setup_logging
+from integrations.mg_shop import division
 from integrations.mg_shop import stock_in as si
 from integrations.mg_shop.client import MgShopError, configured
 from integrations.mg_shop.sap_drafts import all_warehouses, local_day, parse_warehouses
@@ -191,7 +191,9 @@ def added_plan(stock: dict[str, dict[str, float]], cards: dict[str, dict[str, An
 
 
 async def _billz(shops: Iterable[str], run_id: uuid.UUID) -> tuple[dict[str, Prices], list[str]]:
-    """({MG shop: prices}, MG shops BILLZ doesn't know)."""
+    """({MG shop: prices}, MG shops BILLZ doesn't know). A division that isn't in BILLZ has none: every card waits for a person's price."""
+    if not division.now().billz:
+        return {shop: Prices() for shop in shops}, []
     from integrations.billz.client import BillzClient
 
     async with BillzClient(agent=si.AGENT, run_id=run_id) as billz:
@@ -268,7 +270,7 @@ async def load(by: str, run_id: uuid.UUID, *, client: Callable[[], MgStockWriter
     from integrations.common.db import audited, connection, execute
     from integrations.common.timeutil import today_local
 
-    shops = parse_warehouses(settings.mg_sap_warehouses)
+    shops = parse_warehouses(division.now().warehouses)
     if not configured() or not shops:
         return Result("not_configured")
     sw = await si.switch()
@@ -277,7 +279,7 @@ async def load(by: str, run_id: uuid.UUID, *, client: Callable[[], MgStockWriter
         return Result("nothing_new")
     res = Result()
     async with connection() as conn:
-        if not (await (await conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS ok", (si.LOCK_KEY,))).fetchone())["ok"]:
+        if not (await (await conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS ok", (si.LOCK_KEY + division.now().lock,))).fetchone())["ok"]:
             return Result("busy")
         async with audited(agent=si.AGENT, action="opening_stock", target_system="mg", run_id=run_id, target_ref="documents",
                            mode="write", payload={}) as ctx:
@@ -299,7 +301,7 @@ async def load(by: str, run_id: uuid.UUID, *, client: Callable[[], MgStockWriter
                 await execute("UPDATE mg_stock_switch SET warehouses = %s", (all_warehouses(shops),))
             else:
                 await execute(*si.started(by, today_local()))
-            si._held_tried = 0.0  # what was queued goes in with the next round
+            si._held_tried.here = 0.0  # what was queued goes in with the next round
     return res
 
 
@@ -425,7 +427,7 @@ def ask_added(new: list[str], shops: si.Shops, names: dict[str, str], kinds: dic
 async def question() -> str:
     from integrations.common.db import fetch_all
 
-    shops, sw = parse_warehouses(settings.mg_sap_warehouses), await si.switch()
+    shops, sw = parse_warehouses(division.now().warehouses), await si.switch()
     if not (new := si.not_opened(shops, sw)):
         return ASK
     kinds = {r["whs"]: r["n"] for r in await fetch_all(

@@ -38,3 +38,12 @@ Do it in this order. Steps 1-5 add nothing to SAP; step 6 puts sales there as dr
    prints between the two lines. It shows field names, yes / no and percentages, no sums and no customers.
    * `node .\mg-sap-look.mjs --free --self-signed`: the goods in stock at Abay (`--shop 05`: Minor) that need no serial or batch number, so a sale of
      them can become a real invoice by itself. `--item 010-13278-00` says what one item needs.
+8. **Primus** (24.12.2026, spec 42 "Primus") - the same again for MG's second division; Garmin's settings and switches stay as they are.
+   * MG, division Primus, Settings, Employees: a new employee for the bot, role Manager (not the owner's account). The sellers' names must
+     hold Giyosiddin / Abdukarim: their cash accounts are found by the name.
+   * Render, `mgmg-api`: `MG_PRIMUS_LOGIN`, `MG_PRIMUS_PASSWORD`, `MG_PRIMUS_SAP_WAREHOUSES` = `Primus=01,07,08`, `MG_PRIMUS_SAP_CARD_CODE` =
+     SAP's code of Primus's walk-in customer. Nothing of Primus goes into `MG_SAP_WAREHOUSES`.
+   * Office computer: the new `mg-sales-gate.mjs` (program 8) over the old one, Ctrl+C, start it again. One window serves both divisions.
+   * Admin Bot `/mgkirim_primus`, the opening-stock button: SAP's quantities, no prices (BILLZ doesn't know Primus). Set the prices in MG, count.
+   * Admin Bot `/mgsotuv_primus`, turn it on: drafts first. Then payments, real invoices, batch and serial numbers, returns, one by one;
+     the first of each waits for a tick after somebody has looked at it in SAP.

@@ -13,7 +13,8 @@ Switches on Admin Bot ``/mgsotuv``, each off until pressed, each only for receip
     SAP has exactly that number, for that item, in that shop's warehouse. Missing, unknown or too many: it stays a draft. Never a guess.
 
 Only a plain sale: nothing came back, no credit, gift card or cashback, the money adds up to the goods, and MG's account for each
-payment is the one in ``ACCOUNTS`` / ``CASH`` below. Everything else is left to accounting.
+payment is the one agreed on (``division.py``). Everything else is left to accounting; at Primus also a sale to a customer picked in MG,
+because its invoice belongs on that customer's card in SAP.
 
 A sale is first only looked at: the program reads SAP's item cards and stock and says what the sale needs and whether the numbers are
 there (``needs``, ``ready``). It does so while 📦 / 🔢 are off too: /mgsotuv then shows how many would have worked. Only when this server knows what a sale
@@ -35,6 +36,8 @@ from datetime import timedelta
 from html import escape
 from typing import Any
 
+from integrations.mg_shop import division
+
 PROGRAM = 3                 # the office program that can make invoices and payments
 NUMBERS_PROGRAM = 4         # ... and give a draft its batch numbers
 SERIAL_PROGRAM = 5          # ... and its serial numbers: SAP leaves their status empty, which 4 took for «not for sale» (seen in the office, 23.12)
@@ -47,13 +50,9 @@ MAX_TRIES = 5
 KEEP_DAYS = 45              # how long an invoice is waited for
 STATES = ("waiting", "real", "paid", "by_hand", "failed", "wrong")
 
-# The company's SAP accounts (Murod, 21.12; the cash ones again from Shaxzod, 23.12). MG sends the account with each payment; it has to
-# be the same one, so that a slip in MG's Settings can't put money into a wrong account. Humo has none in MG (23.12): the owner named 57202, so an empty
-# one is filled in here, and only for Humo.
-ACCOUNTS = {"uzcard": "57221", "humo": "57202", "visa": "57223", "mastercard": "57204", "unionpay": "57209", "click": "57225",
-            "payme": "57206", "paynet": "57208", "uzum pay": "57227"}
-EMPTY_IN_MG = {"humo"}
-CASH = {("abay", "cash"): "50210", ("abay", "cash 999"): "50211", ("minor", "cash"): "50220", ("minor", "cash 999"): "50221"}
+# The company's SAP accounts are in division.py. MG sends the account with each payment; it has to be the same one, so that a slip in
+# MG's Settings can't put money into a wrong account.
+ACCOUNTS, CASH = division.GARMIN.accounts, division.GARMIN.shop_cash
 
 WHY = {
     "goods": "товар қайтган ёки алмаштирилган",
@@ -67,6 +66,7 @@ WHY = {
     "who": "қайтаришга рухсати йўқ одам қилган",
     "before": "сотувнинг ўзи SAP'га шу дарвоза орқали кирмаган",
     "credited": "SAP'да бу сотув учун кредит-нота аллақачон бор",
+    "customer": "MG'да мижоз танланган, SAP'даги мижозини бухгалтер танлайди",
 }
 TOLD = ("account", "changed", "partly", "rounding", "missing")  # the rest is ordinary: only counted on /mgsotuv
 TOLD_BACK = tuple(code for code in WHY if code != "goods")      # of a return the admin hears every reason
@@ -124,10 +124,13 @@ def payments(receipt: dict[str, Any], returns: list[Any] | None = None, side: st
         return [], "goods", []
     if receipt.get("debt") or int(receipt.get("gift") or 0) or int(receipt.get("cashback_used") or 0) or ("return" in kinds and int(receipt.get("cashback_back") or 0)):
         return [], "other", []
+    here = division.now()
+    if here.named_customers and receipt.get("customer"):
+        return [], "customer", []
     sold, came = (sum(int(i.get("total") or 0) for i in items if i.get("kind") == kind) for kind in ("sale", "return"))
     amounts: dict[str, int] = defaultdict(int)
     wrong = []
-    shop, sign, own = _key(receipt.get("shop")), 1 if sold >= came else -1, (sold < came) if back else (sold > came)
+    sign, own = 1 if sold >= came else -1, (sold < came) if back else (sold > came)
     for p in receipt.get("payments") or []:
         amount = int(p.get("amount") or 0) * sign
         if amount != float(p.get("amount") or 0) * sign or amount < 0:
@@ -135,11 +138,11 @@ def payments(receipt: dict[str, Any], returns: list[Any] | None = None, side: st
         if not amount:
             continue
         name = _key(p.get("name"))
-        account = str(p.get("sap_account") or "").strip() or (ACCOUNTS[name] if name in EMPTY_IN_MG else "")
-        if not account or account != (CASH.get((shop, name)) or ACCOUNTS.get(name)):
+        account = str(p.get("sap_account") or "").strip() or (here.accounts[name] if name in here.empty_in_mg else "")
+        if not account or account != (here.cash(receipt, name) or here.accounts.get(name)):
             wrong.append(str(p.get("name") or "?"))
         amounts[account] += amount
-    cash = CASH.get((shop, "cash"))
+    cash = here.cash(receipt)
     if wrong or (min(sold, came) and not cash):
         return [], "account", sorted(set(wrong))
     if sum(amounts.values()) != abs(sold - came):
@@ -271,10 +274,9 @@ async def hand_out(conn: Any, numbers: bool = False, program: int = 0) -> list[d
 
 def _places(shop: str) -> list[str]:
     """The SAP warehouses of an MG shop, the main one first."""
-    from integrations.common.config import settings
     from integrations.mg_shop import sap_drafts
 
-    return list(sap_drafts.parse_warehouses(settings.mg_sap_warehouses).get(shop.strip().lower(), ()))
+    return list(sap_drafts.parse_warehouses(division.now().warehouses).get(shop.strip().lower(), ()))
 
 
 async def _move(conn: Any, ref: str, move: dict[str, str]) -> bool:

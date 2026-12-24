@@ -29,6 +29,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
 
 from integrations.common.config import settings
+from integrations.mg_shop import division
 
 TASHKENT = timezone(timedelta(hours=5))
 CURRENCY = "UZS"  # MG keeps money in whole so'm; the shop's SAP invoices are in UZS today
@@ -196,6 +197,9 @@ def _asks(receipt: dict[str, Any], m: Mapping) -> tuple[Counter, int | None]:
     if sellers:
         top = sellers.most_common(1)[0][0]
         slp = m.salespeople.get(norm_name(top))
+        if slp is None and (person := division.now().seller(top)):  # «Giyosiddin» in MG is «Махкамов Ғиёсиддин» in SAP
+            same = [code for name, code in m.salespeople.items() if person.name.search(name)]
+            slp = same[0] if len(same) == 1 else None
         if slp is None:
             asks["seller_unmatched"] += 1
     return asks, slp
@@ -218,7 +222,7 @@ def receipt_drafts(receipt: dict[str, Any], products: dict[str, dict[str, Any]],
         kind_asks = Counter(asks)
         if kind == "credit_note":
             kind_asks["return"] += 1
-        payload = _header(m, day, f"MG-{number}{suffix}", f"MG чек №{number} · {shop}", slp)
+        payload = _header(m, day, f"{division.now().mark}-{number}{suffix}", f"MG чек №{number} · {shop}", slp)
         payload["DocumentLines"] = lines
         out.append(Draft(f"r:{receipt['id']}:{kind}", kind, day, shop, [number], payload, blocks, kind_asks))
     return out
@@ -328,7 +332,7 @@ async def load_mapping() -> Mapping:
         if r["name"] and str(r["code"] or "").lstrip("-").isdigit() and int(r["code"]) >= 0:
             slp[norm_name(r["name"])] = int(r["code"])
     mode = settings.mg_sap_mode.strip().lower()
-    shops = parse_warehouses(settings.mg_sap_warehouses)
+    shops = parse_warehouses(division.now().warehouses)
     several = sorted({w for own in shops.values() if len(own) > 1 for w in own})
     stock = {(r["item"], r["whs"]): r["qty"] or 0 for r in await fetch_all(
         "SELECT raw->>'ItemCode' item, raw->>'WhsCode' whs, (raw->>'OnHand')::float qty FROM v_sap_gateway_latest "
@@ -336,7 +340,7 @@ async def load_mapping() -> Mapping:
     return Mapping(
         items_by_barcode={b: next(iter(c)) for b, c in by_barcode.items() if len(c) == 1},
         item_codes=frozenset(codes), warehouses=shops, stock=stock,
-        sap_warehouses=frozenset(whs), card_code=settings.mg_sap_card_code.strip(), salespeople=slp,
+        sap_warehouses=frozenset(whs), card_code=division.now().card_code, salespeople=slp,
         mode=mode if mode in MODES else "receipt")
 
 

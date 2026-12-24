@@ -11,6 +11,8 @@ Once per receipt: the row in ``mg_sale_news`` is taken before sending, by one pr
 times in all. The sums go to the people of ``MG_SALE_NEWS_ROLES`` only (empty = off); the table, the logs and IT get none, and
 the buyer's name stays in MG. These messages don't count towards the day's message budget (``budget.NOT_COUNTED``): a good day
 in the shop must not push the manager's own task reminders to the next morning.
+
+Primus's receipts (2026-12-24, ``division.py``) go to the roles of ``MG_PRIMUS_SALE_NEWS_ROLES``, and to nobody while it is empty.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ import httpx
 from integrations.common.config import settings
 from integrations.common.logging_setup import setup_logging
 from integrations.common.translit import name_to_cyrillic
+from integrations.mg_shop import division
 from integrations.mg_shop.client import MgShopClient, MgShopError, configured
 from integrations.telegram.bot import TelegramBot, escape
 
@@ -106,7 +109,7 @@ def made_at(receipt: dict[str, Any]) -> datetime:
 async def people() -> list[dict[str, Any]]:
     from integrations.org_bot import store
 
-    roles = [r.strip() for r in settings.mg_sale_news_roles.split(",") if r.strip()]
+    roles = [r.strip() for r in division.now().news_roles.split(",") if r.strip()]
     return [e for role in roles for e in await store.active_employees_by_role(role) if e.get("telegram_user_id")]
 
 
@@ -114,31 +117,35 @@ class SignIn:
     """The same MG session for every look (asking every 20 seconds must not mean signing in every 20 seconds); after any error
     the next look signs in again. Used under ``_ONE``."""
 
-    mg: MgShopClient | None = None
+    mg = division.Own(lambda: None)
 
     async def __aenter__(self) -> MgShopClient:
-        if SignIn.mg is None:
+        if self.mg.here is None:
             mg = MgShopClient()
             await mg.__aenter__()
-            SignIn.mg = mg
-        return SignIn.mg
+            self.mg.here = mg
+        return self.mg.here
 
     async def __aexit__(self, exc_type: Any, *exc: Any) -> None:
-        if exc_type is not None and SignIn.mg is not None:
-            mg, SignIn.mg = SignIn.mg, None
+        if exc_type is not None and self.mg.here is not None:
+            mg, self.mg.here = self.mg.here, None
             await mg.__aexit__(None, None, None)
 
 
-_ONE = asyncio.Lock()
-_LAST_LOOK = [float("-inf")]
+_ONE = division.Own(asyncio.Lock)
+_LAST_LOOK = division.Own(lambda: float("-inf"))
 
 
 async def look(client: Callable[[], Any] = SignIn) -> None:
-    """Is there a new receipt in MG? Whatever goes wrong here, the next look repeats it; nothing else waits for this."""
-    if _ONE.locked() or time.monotonic() - _LAST_LOOK[0] < LOOK_SECONDS:
+    """Is there a new receipt in MG, in either division? Whatever goes wrong here, the next look repeats it; nothing else waits for this."""
+    await division.each(lambda: _look(client), lambda d, exc: log.error("Sale messages failed ({}): {}", d.key, type(exc).__name__))
+
+
+async def _look(client: Callable[[], Any]) -> None:
+    if _ONE.here.locked() or time.monotonic() - _LAST_LOOK.here < LOOK_SECONDS:
         return
-    async with _ONE:
-        _LAST_LOOK[0] = time.monotonic()
+    async with _ONE.here:
+        _LAST_LOOK.here = time.monotonic()
         try:
             await tell_new(client)
         except (MgShopError, httpx.HTTPError) as exc:  # MG asleep or restarting: no news

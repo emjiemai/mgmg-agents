@@ -272,6 +272,11 @@ async def handle_admin_message(message: dict[str, Any], run_id: uuid.UUID) -> st
         return await _show_mg_sap(text, run_id)
     if text.split()[:1] and text.split()[0] in ("/mgkirim", "/мгкирим"):  # goods SAP received → MG (stock_in.py, 22.12)
         return await _show_mg_stock_in(run_id)
+    if text.split()[:1] and text.split()[0] in ("/mgkirim_primus", "/мгкирим_примус", "/mgsotuv_primus", "/мгсотув_примус"):  # the same two for Primus (24.12)
+        from integrations.mg_shop import division
+
+        with division.use(division.PRIMUS):
+            return await (_show_mg_gate if text.split()[0] in ("/mgsotuv_primus", "/мгсотув_примус") else _show_mg_stock_in)(run_id)
     if text.split()[:1] and text.split()[0] in ("/mgsotuv", "/мгсотув"):  # MG sales → SAP drafts (gate.py, 22.12)
         return await _show_mg_gate(run_id)
     if text in DUTIES_COMMANDS:
@@ -1314,11 +1319,18 @@ async def _show_mg_sap(text: str, run_id: uuid.UUID) -> str:
     return "mg_sap_shown"
 
 
+def _mg_words(text: str, keyboard: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """An MG screen as the division being worked on says it (mg_shop/division.py, 2026-12-24); Garmin's as it is."""
+    from integrations.mg_shop import division
+
+    return division.now().message(text), division.now().keys(keyboard)
+
+
 async def _show_mg_stock_in(run_id: uuid.UUID) -> str:
     """/mgkirim: goods SAP received at the shops' warehouses → MG imports: state, checks, what waits; ▶️ / ⏸ / 🔁."""
     from integrations.mg_shop import stock_in
 
-    text, keyboard = await stock_in.screen()
+    text, keyboard = _mg_words(*await stock_in.screen())
     async with TelegramBot(agent=AGENT, run_id=run_id, bot_token=settings.admin_bot_telegram_bot_token.get_secret_value(),
                            default_chat_id=settings.admin_bot_telegram_chat_id) as bot:
         await bot.send_message(text, reply_markup=keyboard)
@@ -1329,7 +1341,7 @@ async def _show_mg_gate(run_id: uuid.UUID) -> str:
     """/mgsotuv: MG sales → SAP document drafts: state, what waits and why; ▶️ (asked first) / ⏸ / 🔁."""
     from integrations.mg_shop import gate
 
-    text, keyboard = await gate.screen()
+    text, keyboard = _mg_words(*await gate.screen())
     async with TelegramBot(agent=AGENT, run_id=run_id, bot_token=settings.admin_bot_telegram_bot_token.get_secret_value(),
                            default_chat_id=settings.admin_bot_telegram_chat_id) as bot:
         await bot.send_message(text, reply_markup=keyboard)
@@ -1337,64 +1349,64 @@ async def _show_mg_gate(run_id: uuid.UUID) -> str:
 
 
 async def _set_mg_gate(target: str, query_id: str, decided_by: str, callback: dict[str, Any], run_id: uuid.UUID) -> str:
-    from integrations.mg_shop import finish, gate, give_back
+    from integrations.mg_shop import division, finish, gate, give_back
 
     if target == "askback" or target.startswith(give_back.WHO):  # returns: who may make them, then ▶️
         refused = await give_back.tick_person(target.removeprefix(give_back.WHO), decided_by, run_id) if target != "askback" else ""
-        await _answer(query_id, refused)
-        await _edit(callback, *(await give_back.people(gate.SWITCH_PREFIX)), run_id)
+        await _answer(query_id, division.now().words(refused))
+        await _edit(callback, *_mg_words(*await give_back.people(gate.SWITCH_PREFIX)), run_id)
         return "mg_gate_return_people"
     if target in finish.ASK:  # real invoices / payments: each has its own question
         await _answer(query_id, "")
-        await _edit(callback, finish.ASK[target], finish.ask_buttons(target, gate.SWITCH_PREFIX), run_id)
+        await _edit(callback, *_mg_words(finish.ASK[target], finish.ask_buttons(target, gate.SWITCH_PREFIX)), run_id)
         return f"mg_gate_{target}"
     if target == "ask":
         await _answer(query_id, "")
-        await _edit(callback, gate.ASK, gate.ask_buttons(), run_id)
+        await _edit(callback, *_mg_words(gate.ASK, gate.ask_buttons()), run_id)
         return "mg_gate_asked"
     own = (*finish.TARGETS, *give_back.TARGETS)
     if target in ("new", "on", "off", "retry", *own):
         refused = await (finish if target in finish.TARGETS else give_back if target in own else gate).set_switch(target, decided_by, run_id)
-        await _answer(query_id, refused or ("🔁 Навбатга қайтди" if target == "retry" else "⏸ Тўхтатилди" if target == "off" or target.startswith("no")
+        await _answer(query_id, division.now().words(refused or "") or ("🔁 Навбатга қайтди" if target == "retry" else "⏸ Тўхтатилди" if target == "off" or target.startswith("no")
                                             else "✅ Давом этади" if target.startswith("ok") else "▶️ Ёқилди"))
         if refused:  # on the screen, not only in the pop-up
             text, keyboard = await gate.screen()
             why = f"❗️ {refused}\n\n" if target in own else gate.NOT_ON
-            await _edit(callback, why + text, keyboard, run_id)
+            await _edit(callback, *_mg_words(why + text, keyboard), run_id)
             return "mg_gate_refused"
     elif target == "show":
         await _answer(query_id, "")
     else:
         return "mg_gate_unknown"
-    await _edit(callback, *(await gate.screen()), run_id)
+    await _edit(callback, *_mg_words(*await gate.screen()), run_id)
     return f"mg_gate_{target}"
 
 
-async def _load_mg_opening(by: str, run_id: uuid.UUID) -> None:
-    from integrations.mg_shop import opening
+async def _load_mg_opening(by: str, run_id: uuid.UUID) -> None:  # a task: it keeps the division it was started in
+    from integrations.mg_shop import division, opening
 
     try:
         text = opening.report(await opening.load(by, run_id))
     except Exception as exc:  # noqa: BLE001 — a background task: say it, don't lose it
         log.error("MG opening stock failed: {}", type(exc).__name__)
         text = f"📥 Бошланғич қолдиқ: хато ({type(exc).__name__}). {opening.NOTHING_LOST}"
-    await tell_admin(text, run_id)
+    await tell_admin(division.now().message(text), run_id)
 
 
 async def _set_mg_stock_in(target: str, query_id: str, decided_by: str, callback: dict[str, Any], run_id: uuid.UUID) -> str:
-    from integrations.mg_shop import stock_in
+    from integrations.mg_shop import division, stock_in
 
     if target == "open":  # the opening stock, also of a warehouse added later: asked first (mg_shop/opening.py, 2026-12-22)
         from integrations.mg_shop import opening
 
         await _answer(query_id, "")
-        await _edit(callback, await opening.question(), opening.ask_buttons(), run_id)
+        await _edit(callback, *_mg_words(await opening.question(), opening.ask_buttons()), run_id)
         return "mg_opening_asked"
     if target == "open2":
         import asyncio
 
         await _answer(query_id, "📥 Бошланди…")
-        await _edit(callback, "📥 Бошланғич қолдиқ киритилмоқда, натижа бир-икки дақиқада келади.", {"inline_keyboard": []}, run_id)
+        await _edit(callback, *_mg_words("📥 Бошланғич қолдиқ киритилмоқда, натижа бир-икки дақиқада келади.", {"inline_keyboard": []}), run_id)
         task = asyncio.get_running_loop().create_task(_load_mg_opening(decided_by, run_id))
         _AI_CHECK_TASKS.add(task)
         task.add_done_callback(_AI_CHECK_TASKS.discard)
@@ -1406,16 +1418,16 @@ async def _set_mg_stock_in(target: str, query_id: str, decided_by: str, callback
         res = await stock_in.run(run_id, force=True)
         text = stock_in.notice(res)
         if text:
-            await tell_admin(text, run_id)
+            await tell_admin(division.now().message(text), run_id)
     elif target in ("new", "on", "off"):
         refused = await stock_in.set_switch(target, decided_by, run_id)
         if refused:
-            await _answer(query_id, stock_in.REFUSED[refused])
+            await _answer(query_id, division.now().words(stock_in.REFUSED[refused]))
             return f"mg_stock_in_{refused}"
         await _answer(query_id, "⏸ Тўхтатилди" if target == "off" else "▶️ Ёқилди")
     else:
         return "mg_stock_in_unknown"
-    await _edit(callback, *(await stock_in.screen()), run_id)
+    await _edit(callback, *_mg_words(*await stock_in.screen()), run_id)
     return f"mg_stock_in_{target}"
 
 
@@ -1826,6 +1838,12 @@ async def handle_admin_callback(callback: dict[str, Any], run_id: uuid.UUID) -> 
 
     if action == "mgg":  # /mgsotuv: MG sales → SAP drafts ▶️ / ⏸ / 🔁 (mg_shop/gate.py, 2026-12-22)
         return await _set_mg_gate(target_id, query_id, decided_by, callback, run_id)
+
+    if action in ("mggp", "mgip"):  # the same two screens for MG's Primus division (mg_shop/division.py, 2026-12-24)
+        from integrations.mg_shop import division
+
+        with division.use(division.PRIMUS):
+            return await (_set_mg_gate if action == "mggp" else _set_mg_stock_in)(target_id, query_id, decided_by, callback, run_id)
 
     if action == "dsw":  # /vazifalar: the daily cards from the register ⏸ / ▶️ (duty_tasks.py, 2026-11-02)
         from integrations.org_bot import duty_tasks

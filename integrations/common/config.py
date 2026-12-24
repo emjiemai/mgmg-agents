@@ -157,6 +157,13 @@ class Settings(BaseSettings):
     mg_sap_warehouses: str = ""                  # MG shop name → its SAP warehouses, the main one first: "Abay=G.A._01,G.A._02,10,06;Minor=05"
     mg_sap_card_code: str = ""                   # SAP customer code for walk-in buyers
     mg_sap_mode: str = "receipt"                 # "receipt" (one document per receipt, as entered today) or "daily"
+    # The same for MG's Primus division (2026-12-24, mg_shop/division.py): the address is one, everything else its own. A user made
+    # inside Primus, never the owner's.
+    mg_primus_login: str = ""
+    mg_primus_password: SecretStr = SecretStr("")
+    mg_primus_sap_warehouses: str = ""           # "Primus=01,07,08"; none that Garmin's setting has
+    mg_primus_sap_card_code: str = ""
+    mg_primus_sale_news_roles: str = ""          # who hears of every Primus receipt at once; empty = nobody
 
     # --- Billz → SAP check (agents/billz-sap-check, 2026-10-03) ---
     # Every shop cheque must reach SAP as an A/R invoice the same day. The SAP

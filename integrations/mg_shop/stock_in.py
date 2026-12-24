@@ -24,6 +24,8 @@ goods a second time. While MG says its sending is on (or doesn't say), nothing i
 sets the price. Prices of products MG has are never changed. Cost (supply price) isn't sent.
 
 Off until ▶️ in Admin Bot ``/mgkirim``. IT sees counts, document numbers and item names, no sums.
+
+Primus (2026-12-24, ``division.py``): the same on ``/mgkirim_primus``, with tables and a switch of its own.
 """
 
 from __future__ import annotations
@@ -36,8 +38,8 @@ from datetime import date, datetime, timedelta
 from html import escape
 from typing import Any, Callable, Iterable
 
-from integrations.common.config import settings
 from integrations.common.logging_setup import setup_logging
+from integrations.mg_shop import division
 from integrations.mg_shop.client import MgShopError
 from integrations.mg_shop.sap_drafts import all_warehouses, parse_warehouses
 from integrations.mg_shop.writer import RIGHTS, MgRefused, MgStockWriter
@@ -46,6 +48,7 @@ log = setup_logging("mg_stock_in")
 
 AGENT = "mg-stock-in"
 COMMANDS = ("/mgkirim", "/мгкирим")
+PRIMUS_COMMANDS = ("/mgkirim_primus", "/мгкирим_примус")
 SWITCH_PREFIX = "mgi"  # mgi:new / mgi:on / mgi:off / mgi:now (Admin Bot /mgkirim)
 LOCK_KEY = 4_220_122  # pg advisory lock: one run at a time, also while Render swaps two instances
 
@@ -171,7 +174,7 @@ def stop_reason(boot: dict[str, Any], shops: Shops, sap_warehouses: Iterable[str
         missing = [label for right, label in RIGHTS.items() if right not in (user.get("permissions") or [])]
         if missing:
             return "rights", missing
-    twice = [w for w, n in Counter(w for whs in shops.values() for w in whs).items() if n > 1]
+    twice = [w for w, n in Counter(w for whs in shops.values() for w in whs).items() if n > 1] or division.now().also_garmins(all_warehouses(shops))
     if twice:
         return "whs_twice", twice
     known = {str(s.get("name") or "").strip().lower() for s in boot["shops"]}
@@ -254,7 +257,7 @@ def started(by: str, today: date) -> tuple[str, tuple[Any, ...]]:
     return ("INSERT INTO mg_stock_switch (id, enabled, from_day, set_by, warehouses) VALUES (TRUE, TRUE, %s, %s, %s) "
             "ON CONFLICT (id) DO UPDATE SET enabled = TRUE, from_day = EXCLUDED.from_day, set_by = EXCLUDED.set_by, "
             "warehouses = EXCLUDED.warehouses, started_at = now(), set_at = now(), stop = NULL, stop_names = '{}'",
-            (today - timedelta(days=BACKDATED_DAYS), by, all_warehouses(parse_warehouses(settings.mg_sap_warehouses))))
+            (today - timedelta(days=BACKDATED_DAYS), by, all_warehouses(parse_warehouses(division.now().warehouses))))
 
 
 async def pending(warehouses: list[str], from_day: date) -> list[Line]:
@@ -268,7 +271,7 @@ async def pending(warehouses: list[str], from_day: date) -> list[Line]:
         "LEFT JOIN mg_stock_in i ON (i.kind, i.doc_entry, i.line_num) = (m.kind, m.doc_entry, m.line_num) "
         "WHERE m.kind = ANY(%s) AND m.to_whs = ANY(%s) AND m.quantity > 0 AND m.item_code IS NOT NULL "
         "AND (i.state = 'sending' OR (NOT m.cancelled AND m.doc_date >= %s AND (i.state IS NULL OR i.state = 'held') "
-        "AND coalesce(m.comments, '') !~ '^(MG( #|-)|EMG pos #)')) "
+        "AND coalesce(m.comments, '') !~ '^(MG( #|P?-)|EMG pos #)')) "
         "ORDER BY m.doc_date, m.doc_entry, m.line_num", (list(KINDS), warehouses, from_day))
     return [Line(r["kind"], r["doc_entry"], r["line_num"], r["doc_num"], r["doc_date"], r["item_code"],
                  r["item_name"] or r["item_code"], float(r["quantity"]), r["to_whs"], r["from_whs"], r["state"], r["reason"],
@@ -339,7 +342,7 @@ async def _cancelled_later() -> list[str]:
 
 # ---------------------------------------------------------------------------------------------------- the run
 
-_held_tried = 0.0
+_held_tried = division.Own(float)
 
 
 async def run(run_id: uuid.UUID, *, force: bool = False, client: Callable[[], MgStockWriter] = MgStockWriter) -> Result:
@@ -350,11 +353,11 @@ async def run(run_id: uuid.UUID, *, force: bool = False, client: Callable[[], Mg
     sw = await switch()
     if not sw or not sw["enabled"]:
         return Result("off")
-    shops = parse_warehouses(settings.mg_sap_warehouses)
+    shops = parse_warehouses(division.now().warehouses)
     if not configured() or not shops:
         return Result("not_configured")
     async with connection() as conn:  # the lock lives as long as this transaction; everything else commits by itself
-        row = await (await conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS ok", (LOCK_KEY,))).fetchone()
+        row = await (await conn.execute("SELECT pg_try_advisory_xact_lock(%s) AS ok", (LOCK_KEY + division.now().lock,))).fetchone()
         if not row["ok"]:
             return Result("busy")
         return await _run(sw, shops, run_id, force, client)
@@ -364,20 +367,19 @@ async def _run(sw: dict[str, Any], shops: Shops, run_id: uuid.UUID, force: bool,
                client: Callable[[], MgStockWriter]) -> Result:
     from integrations.common.db import audited, execute
 
-    global _held_tried
     res = Result(cancelled=await _cancelled_later())
     own = opened(shops, sw)
     lines, moves, inside = split_moves(await pending(all_warehouses(own), sw["from_day"]), own)
     if inside:
         await _mark(inside, "before", reason="same_shop")
     await _hold(moves, "shop_move", res)
-    held_due = force or time.monotonic() - _held_tried >= HELD_EVERY or _held_tried == 0.0
+    held_due = force or time.monotonic() - _held_tried.here >= HELD_EVERY or _held_tried.here == 0.0
     if not held_due:
         lines = [x for x in lines if x.state != "held"]
     if not lines:
         return res
     if held_due:
-        _held_tried = time.monotonic()
+        _held_tried.here = time.monotonic()
     async with audited(agent=AGENT, action="goods_into_mg", target_system="mg", run_id=run_id, target_ref="documents",
                        mode="write", payload={"lines_waiting": len(lines)}) as ctx:
         try:
@@ -518,14 +520,19 @@ async def _one_document(mg: MgStockWriter, group: list[Line], shop_id: str, shop
 
 
 async def tick() -> None:
-    """The API loop's round (5 min); the admin is told only what needs a person, once."""
+    """The API loop's round (5 min), each division by itself."""
+    await division.each(_tick, lambda d, exc: log.error("SAP → MG goods failed ({}): {}", d.key, type(exc).__name__))
+
+
+async def _tick() -> None:
+    """The admin is told only what needs a person, once."""
     run_id = uuid.uuid4()
     res = await run(run_id)
     text = notice(res)
     if text:
         from integrations.org_bot.admin import tell_admin
 
-        await tell_admin(text, run_id)
+        await tell_admin(division.now().message(text), run_id)
 
 
 # ---------------------------------------------------------------------------------------------------- Admin Bot /mgkirim
@@ -562,7 +569,7 @@ def notice(res: Result) -> str | None:
 
 async def check(client: Callable[[], MgStockWriter] = MgStockWriter) -> tuple[str | None, list[str], list[str]]:
     """(why MG can't take goods now or None, names, products with stock but no price)."""
-    shops = parse_warehouses(settings.mg_sap_warehouses)
+    shops = parse_warehouses(division.now().warehouses)
     try:
         async with client() as mg:
             boot = await mg.boot()
@@ -650,7 +657,7 @@ async def screen() -> tuple[str, dict[str, Any]]:
     """/mgkirim's text and buttons."""
     from integrations.mg_shop.client import configured
 
-    shops = parse_warehouses(settings.mg_sap_warehouses)
+    shops = parse_warehouses(division.now().warehouses)
     if not configured() or not shops:
         return ("📦 SAP → MG: уланмаган. Render'да MG_SHOP_URL, MG_SHOP_LOGIN, MG_SHOP_PASSWORD ва MG_SAP_WAREHOUSES керак "
                 "(масалан «Abay=G.A._01,G.A._02;Minor=05»). MG фойдаланувчисининг ҳуқуқлари: "

@@ -2,6 +2,7 @@
 //   node mg-sales-gate.mjs --check --self-signed     signs in, looks, puts nothing into SAP
 //   node mg-sales-gate.mjs --self-signed             keeps running: a new sale in MG goes to SAP in about half a minute (Ctrl+C stops it)
 //   --once = one round, then stop
+// Both divisions of MG since 24.12.2026: a Garmin receipt is MG-12 in SAP, a Primus one MGP-12. Each has its own switches (Admin Bot: /mgsotuv, /mgsotuv_primus).
 // Beside it (the mgmg-sap folder): gateway\.env (server and schema names) and push\push-settings.ps1 (our server's address and secret).
 // Other options: --sap https://SERVER:50000  --company SCHEMA  --api https://HOST
 //
@@ -147,7 +148,7 @@ const takeOut = async (doc, again = true) => {
 };
 const work = async (doc, till) => {
   const { ref, kind, body, take_out: out } = doc;
-  if (!/^MG-\d{1,9}(-R)?$/.test(ref) || body?.NumAtCard !== ref || body.DocObjectCode !== KINDS[kind]?.[0] || !Array.isArray(body.DocumentLines) || !(out || body.DocumentLines.length)) return { ref, state: 'failed', error: 'the document from our server is not complete' };
+  if (!/^MGP?-\d{1,9}(-R)?$/.test(ref) || body?.NumAtCard !== ref || body.DocObjectCode !== KINDS[kind]?.[0] || !Array.isArray(body.DocumentLines) || !(out || body.DocumentLines.length)) return { ref, state: 'failed', error: 'the document from our server is not complete' };
   return out ? takeOut(doc) : enter(doc, till);
 };
 
@@ -160,8 +161,8 @@ const marked = async (where, mark) => { // our payments carry the receipt number
 };
 const show = async (where, n) => { const r = await sap('GET', `${where}(${n})`); if (r.status !== 200 || r.json?.DocEntry == null) throw new Error(`SAP could not show ${where} ${n}: ${r.error || r.status}`); return r.json; };
 // A sale's invoice and the money taken for it; the credit memo of what came back and the money given back.
-const SALE = { ref: /^MG-\d{1,9}$/, real: 'Invoices', kind: 'invoice', name: 'invoice', pays: 'IncomingPayments', object: 'bopot_IncomingPayments', type: 'it_Invoice' };
-const BACK = { ref: /^MG-\d{1,9}-R$/, real: 'CreditNotes', kind: 'credit_note', name: 'credit memo', pays: 'VendorPayments', object: 'bopot_OutgoingPayments', type: 'it_CredItnote' };
+const SALE = { ref: /^MGP?-\d{1,9}$/, real: 'Invoices', kind: 'invoice', name: 'invoice', pays: 'IncomingPayments', object: 'bopot_IncomingPayments', type: 'it_Invoice' };
+const BACK = { ref: /^MGP?-\d{1,9}-R$/, real: 'CreditNotes', kind: 'credit_note', name: 'credit memo', pays: 'VendorPayments', object: 'bopot_OutgoingPayments', type: 'it_CredItnote' };
 const money = (mark, { account, side, amount }, card, day, invoice, of = SALE) => ({
   DocType: 'rCustomer', CardCode: card, DocDate: day, TaxDate: day, DueDate: day, DocCurrency: 'UZS', Remarks: mark,
   ...(side === 'cash' ? { CashAccount: account, CashSum: amount } : { TransferAccount: account, TransferSum: amount, TransferDate: day }),
@@ -390,7 +391,7 @@ const soldAs = async ({ original, card, lines, total, ref }) => {
   for (const d of await memosSince(card, day)) { // has accounting entered this return already?
     if (d.NumAtCard === ref || !live(d)) continue;
     if ((d.DocumentLines ?? []).some((l) => String(l.BaseType) === '13' && l.BaseEntry === sale.DocEntry)) return { no: { state: 'by_hand', why: 'credited' } };
-    if (!/^MG-\d+-R$/.test(d.NumAtCard ?? '') && cents(d.DocTotalFc) === cents(total) && goods(d.DocumentLines, ['ItemCode']) === goods(lines, ['ItemCode'])) return { no: { state: 'by_hand', why: 'credited' } };
+    if (!/^MGP?-\d+-R$/.test(d.NumAtCard ?? '') && cents(d.DocTotalFc) === cents(total) && goods(d.DocumentLines, ['ItemCode']) === goods(lines, ['ItemCode'])) return { no: { state: 'by_hand', why: 'credited' } };
   }
   return { sale };
 };
@@ -478,20 +479,21 @@ const words = (r, out) => ({ // out: why it had to come out of SAP, '' = it did 
 })[r.state];
 
 // ---- our server
-const api = async (body) => {
-  const r = await fetch(`${API}/webhooks/mg-gate`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-mgmg-secret': push.PushSecret }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000), redirect: 'error' });
+const api = async (body) => { // our server shows Primus's part only to a program that says it knows it
+  const r = await fetch(`${API}/webhooks/mg-gate`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-mgmg-secret': push.PushSecret }, body: JSON.stringify({ program: 8, ...body }), signal: AbortSignal.timeout(60000), redirect: 'error' });
   if (r.status === 401) stop('our server did not accept the secret in push-settings.ps1');
   const j = await r.json().catch(() => null); if (r.status !== 200 || !j?.ok) throw new Error(`our server: ${j?.error ?? `HTTP ${r.status}`}`);
   return j;
 };
 
-console.log(`\nMG sales -> SAP (program 7, 24.12.2026)\nSAP: ${SAP}, company ${COMPANY}\nOur server: ${API}`);
+console.log(`\nMG sales -> SAP (program 8, 24.12.2026)\nSAP: ${SAP}, company ${COMPANY}\nOur server: ${API}`);
 try { await request('GET', ''); } catch (e) {
   if (/self.signed|certificate|CERT/i.test(`${e.code} ${e.message}`)) stop('the SAP server uses its own certificate. If that address is your SAP server, run it again with --self-signed');
   stop(`the SAP Service Layer does not answer at ${SAP} (${e.code || e.message})`);
 }
 let first; try { first = await api({ take: false }); } catch (e) { stop(`${e.message}. Is this computer on the internet?`); }
-console.log(`Our server answers: the gate is ${first.enabled ? 'ON' : 'OFF (Admin Bot: /mgsotuv)'}, waiting documents: ${first.waiting}\n`);
+const isOn = (on) => (on ? 'ON' : 'OFF'), gates = first.gates ?? { garmin: first.enabled };
+console.log(`Our server answers: Garmin is ${isOn(gates.garmin)} (Admin Bot: /mgsotuv), Primus is ${isOn(gates.primus)} (/mgsotuv_primus), waiting documents: ${first.waiting}\n`);
 user = await ask('SAP user: '); password = await ask('SAP password: ', true);
 try { await login(); } catch (e) { stop(e.message); }
 console.log('SAP login accepted.');
@@ -616,8 +618,8 @@ if (has('try-return')) {
   for (const ref of refs) for (const n of await search('Drafts', ref).catch(() => ['?'])) { if (n !== '?') await sap('DELETE', `Drafts(${n})`).catch(() => {}); if (n === '?' || (await search('Drafts', ref).catch(() => ['?'])).length) left.push(`draft ${n}`); }
   line(left.length ? `STILL IN SAP, please delete there: ${left.join(', ')}` : 'no trial draft is left in SAP');
   try { // program 6 and older could leave one when the line went down at the wrong moment
-    const r = await sap('GET', `PaymentDrafts?$select=DocEntry,Remarks&$filter=${encodeURIComponent("startswith(Remarks,'MG-')")}`); if (r.status !== 200 || !Array.isArray(r.json?.value)) throw new Error(r.error || String(r.status));
-    const ours = r.json.value.map((d) => d.Remarks).filter((m) => /^MG-\d{1,9}(-R)? P\d+$/.test(m ?? '')); for (const m of ours) await clear(m);
+    const r = await sap('GET', `PaymentDrafts?$select=DocEntry,Remarks&$filter=${encodeURIComponent("startswith(Remarks,'MG')")}`); if (r.status !== 200 || !Array.isArray(r.json?.value)) throw new Error(r.error || String(r.status));
+    const ours = r.json.value.map((d) => d.Remarks).filter((m) => /^MGP?-\d{1,9}(-R)? P\d+$/.test(m ?? '')); for (const m of ours) await clear(m);
     line(`trial payment drafts left by earlier sales: ${ours.length ? `${ours.length}, deleted now` : 'none'}`);
   } catch (e) { line(`trial payment drafts left by earlier sales: could not look, ${e.message}`); }
   const no = ['search', 'back', 'cash', 'transfer', ...['batch', 'serial', 'memo'].filter((k) => k in good)].filter((k) => !good[k]);
@@ -695,8 +697,8 @@ const round = async () => {
   await report(); // what an earlier round could not tell
   for (;;) {
     const till = Date.now() + 300000; // nothing is written for a job older than that: our server offers it again after 10 minutes (a payment: 20)
-    const { docs, enabled, finish = [] } = await api({ take: true, program: 7, numbers: able });
-    if (!enabled) return 'the gate is off (Admin Bot: /mgsotuv)';
+    const { docs, enabled, finish = [] } = await api({ take: true, numbers: able });
+    if (!enabled) return 'the gate is off (Admin Bot: /mgsotuv, /mgsotuv_primus)';
     if (!docs.length && !finish.length) return '';
     for (const doc of docs) {
       const r = { ...(await work(doc, till)), version: doc.version }; results.push(r);

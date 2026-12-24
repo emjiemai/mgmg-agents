@@ -13,8 +13,9 @@ import asyncio
 import json
 import time
 import uuid
-from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Literal
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from typing import Any, AsyncIterator, Iterator, Literal
 
 import psycopg
 from psycopg.rows import dict_row
@@ -35,6 +36,9 @@ SCHEMA_ATTEMPTS = 4  # a lock clash with the instance being replaced is retried 
 SCHEMA_RETRY_EVERY = 600  # seconds between later tries when every attempt failed
 SCHEMA_LOCK_TIMEOUT = "15s"
 _schema = {"ok": False, "retry": None}
+
+_own: ContextVar[tuple[str, tuple[str, ...]] | None] = ContextVar("own_tables", default=None)
+_own_ready: set[str] = set()
 
 
 async def get_pool() -> AsyncConnectionPool:
@@ -140,6 +144,31 @@ async def close_pool() -> None:
         _pool = None
 
 
+@contextmanager
+def own_tables(schema: str, tables: tuple[str, ...]) -> Iterator[None]:
+    """Inside, these table names mean the ones in ``schema``; every other name is the usual one (2026-12-24: MG's Primus division has the
+    same tables as Garmin, mg_shop/division.py). For everything that goes through ``connection()``."""
+    if not schema.replace("_", "").isalnum():
+        raise ValueError(f"not a schema name: {schema!r}")
+    token = _own.set((schema, tables))
+    try:
+        yield
+    finally:
+        _own.reset(token)
+
+
+async def _own_ready_or_stop(pool: AsyncConnectionPool, schema: str, tables: tuple[str, ...]) -> None:
+    """A table missing in ``schema`` would quietly be the usual one, the other division's: then nothing is read or written at all."""
+    if schema in _own_ready:
+        return
+    async with pool.connection() as conn:
+        row = await (await conn.execute("SELECT count(*) AS n FROM pg_tables WHERE schemaname = %s AND tablename = ANY(%s)",
+                                        (schema, list(tables)))).fetchone()
+    if not row or row["n"] != len(tables):  # type: ignore[call-overload]
+        raise RuntimeError(f"the tables of {schema} are not there yet")
+    _own_ready.add(schema)
+
+
 @asynccontextmanager
 async def connection() -> AsyncIterator[psycopg.AsyncConnection]:
     """Yield a pooled connection inside a transaction.
@@ -150,7 +179,11 @@ async def connection() -> AsyncIterator[psycopg.AsyncConnection]:
         An ``AsyncConnection`` with ``dict_row`` row factory.
     """
     pool = await get_pool()
+    if own := _own.get():
+        await _own_ready_or_stop(pool, *own)
     async with pool.connection() as conn:
+        if own:
+            await conn.execute(f"SET LOCAL search_path TO {own[0]}, public")  # this transaction only
         yield conn
 
 
@@ -328,6 +361,8 @@ async def log_action(
         error_message: Truncated error text on failure.
         payload: Non-secret summary of request/response.
     """
+    if own := _own.get():
+        payload = {**(payload or {}), "tables": own[0]}
     try:
         await execute(
             """

@@ -2391,3 +2391,35 @@ ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS back_by TEXT[] NOT NULL DEFA
 ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS back_names TEXT[] NOT NULL DEFAULT '{}';      -- their names, in the same order
 ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS original TEXT;                         -- goods came back: the sale they come from; MG-12-R itself, and MG-12 too when it is an exchange
 ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS swap BOOLEAN NOT NULL DEFAULT FALSE;   -- one half of an exchange
+
+-- MG's Primus division (2026-12-24, integrations/mg_shop/division.py, spec 42): the same six tables again, in a schema of their own, because
+-- Primus's receipts start at 1 too and its switches are its own. Columns added above follow by themselves; a CHECK changed above does not.
+-- Never read or written through the plain names: db.own_tables sets the search path. Closed on /db like the ones above.
+CREATE SCHEMA IF NOT EXISTS mg_primus;
+DO $$
+DECLARE t TEXT; c RECORD;
+BEGIN
+    FOREACH t IN ARRAY ARRAY['mg_stock_in', 'mg_stock_switch', 'mg_sale_news', 'mg_gate', 'mg_gate_switch', 'mg_gate_finish'] LOOP
+        EXECUTE format('CREATE TABLE IF NOT EXISTS mg_primus.%I (LIKE public.%I INCLUDING ALL)', t, t);
+        FOR c IN SELECT a.attname, format_type(a.atttypid, a.atttypmod) AS kind, a.attnotnull, pg_get_expr(d.adbin, d.adrelid) AS standard
+                 FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                 WHERE a.attrelid = format('public.%I', t)::regclass AND a.attnum > 0 AND NOT a.attisdropped
+                   AND NOT EXISTS (SELECT 1 FROM pg_attribute b WHERE b.attrelid = format('mg_primus.%I', t)::regclass
+                                   AND b.attname = a.attname AND NOT b.attisdropped) LOOP
+            EXECUTE format('ALTER TABLE mg_primus.%I ADD COLUMN %I %s', t, c.attname, c.kind)
+                 || COALESCE(' DEFAULT ' || c.standard, '') || CASE WHEN c.attnotnull THEN ' NOT NULL' ELSE '' END;
+        END LOOP;
+    END LOOP;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'mg_primus.mg_gate_finish'::regclass AND contype = 'f') THEN
+        ALTER TABLE mg_primus.mg_gate_finish ADD CONSTRAINT mg_gate_finish_ref_fkey FOREIGN KEY (ref) REFERENCES mg_primus.mg_gate (ref);
+    END IF;
+    -- A receipt can only stand among its own division's: whatever a mistake in the code would do, the database refuses it.
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.mg_gate'::regclass AND conname = 'mg_gate_mark') THEN
+        ALTER TABLE public.mg_gate ADD CONSTRAINT mg_gate_mark CHECK (ref LIKE 'MG-%');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'mg_primus.mg_gate'::regclass AND conname = 'mg_gate_primus_mark') THEN
+        ALTER TABLE mg_primus.mg_gate DROP CONSTRAINT IF EXISTS mg_gate_mark;  -- Garmin's, if the copy was made after it
+        ALTER TABLE mg_primus.mg_gate ADD CONSTRAINT mg_gate_primus_mark CHECK (ref LIKE 'MGP-%');
+    END IF;
+END $$;
+INSERT INTO mg_primus.mg_sale_news (receipt_id, told_at) VALUES ('start', now()) ON CONFLICT DO NOTHING;
