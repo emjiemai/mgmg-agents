@@ -22,6 +22,7 @@
 //     this program gave that sale, and the money given back is entered for it. The invoice itself is never touched.
 // Everything real is read back from SAP; the first thing that is not as expected switches them all off.
 // Before each draft SAP is searched for the same receipt number, so one receipt never becomes two documents.
+// It also reads one of SAP's price lists for Primus a few times a day, when our server asks for it (Admin Bot: /mgkirim_primus). Only reads.
 // Goods that come back in MG: while that sale is still a draft in SAP, exactly as this program made it, the draft is deleted and a new one
 // is made with what the customer kept. A draft a person has changed, and any real document, is never touched.
 // The SAP login is typed by you, not shown, not saved: after a restart it is asked again.
@@ -480,13 +481,13 @@ const words = (r, out) => ({ // out: why it had to come out of SAP, '' = it did 
 
 // ---- our server
 const api = async (body) => { // our server shows Primus's part only to a program that says it knows it
-  const r = await fetch(`${API}/webhooks/mg-gate`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-mgmg-secret': push.PushSecret }, body: JSON.stringify({ program: 8, ...body }), signal: AbortSignal.timeout(60000), redirect: 'error' });
+  const r = await fetch(`${API}/webhooks/mg-gate`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-mgmg-secret': push.PushSecret }, body: JSON.stringify({ program: 9, ...body }), signal: AbortSignal.timeout(60000), redirect: 'error' });
   if (r.status === 401) stop('our server did not accept the secret in push-settings.ps1');
   const j = await r.json().catch(() => null); if (r.status !== 200 || !j?.ok) throw new Error(`our server: ${j?.error ?? `HTTP ${r.status}`}`);
   return j;
 };
 
-console.log(`\nMG sales -> SAP (program 8, 24.12.2026)\nSAP: ${SAP}, company ${COMPANY}\nOur server: ${API}`);
+console.log(`\nMG sales -> SAP (program 9, 24.12.2026)\nSAP: ${SAP}, company ${COMPANY}\nOur server: ${API}`);
 try { await request('GET', ''); } catch (e) {
   if (/self.signed|certificate|CERT/i.test(`${e.code} ${e.message}`)) stop('the SAP server uses its own certificate. If that address is your SAP server, run it again with --self-signed');
   stop(`the SAP Service Layer does not answer at ${SAP} (${e.code || e.message})`);
@@ -691,13 +692,33 @@ if (has('try-numbers')) {
   console.log('===== TO HERE ====='); await end();
 }
 
+// SAP's price list for a division whose prices are nowhere else (24.12.2026). The same reading as mg-sap-look.mjs --prices.
+const priceList = async ({ division, list, places }) => {
+  const rows = [], wanted = encodeURIComponent("SalesItem eq 'tYES' and InventoryItem eq 'tYES' and QuantityOnStock gt 0");
+  for (let seen = 0; ;) {
+    const r = await sap('GET', `Items?$orderby=ItemCode&$top=20&$skip=${seen}&$filter=${wanted}`);
+    if (r.status !== 200 || !Array.isArray(r.json?.value)) throw new Error(r.error || `HTTP ${r.status}`);
+    if (!r.json.value.length) break;
+    if ((seen += r.json.value.length) > 5000) throw new Error('more than 5000 goods');
+    for (const x of r.json.value) {
+      if (!x.ItemWarehouseInfoCollection?.some((w) => places.includes(w.WarehouseCode) && Number(w.InStock) > 0)) continue;
+      const p = x.ItemPrices?.find((y) => Number(y.PriceList) === list), sum = Number(p?.Price);
+      rows.push([x.ItemCode, sum > 0 ? sum : null, String(p?.Currency ?? '').trim()]);
+    }
+  }
+  if (!rows.length) throw new Error('no goods in those warehouses');
+  await api({ prices: { division, list, rows } });
+  return `${rows.length} goods, ${rows.filter((x) => x[1]).length} with a price`;
+};
+
 let results = [], finished = [], busy = false, tick = null;
 const report = async () => { if (!results.length && !finished.length) return; await api({ results, finished }); results = []; finished = []; };
 const round = async () => {
   await report(); // what an earlier round could not tell
   for (;;) {
     const till = Date.now() + 300000; // nothing is written for a job older than that: our server offers it again after 10 minutes (a payment: 20)
-    const { docs, enabled, finish = [] } = await api({ take: true, numbers: able });
+    const { docs, enabled, finish = [], prices } = await api({ take: true, numbers: able });
+    if (prices && !docs.length && !finish.length) say(`price list of SAP: ${await priceList(prices).catch((e) => `could not be read or sent, ${e.message}. Sales go on`)}`);
     if (!enabled) return 'the gate is off (Admin Bot: /mgsotuv, /mgsotuv_primus)';
     if (!docs.length && !finish.length) return '';
     for (const doc of docs) {

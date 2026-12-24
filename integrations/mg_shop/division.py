@@ -9,7 +9,7 @@ starts again at receipt №1. Everything in this package therefore works for **o
 Inside, three things are Primus's, together or not at all:
 
   * the settings (``now().warehouses`` …; no other module of this package reads ``settings.mg_*`` itself);
-  * the tables: the same six names, in the schema ``mg_primus`` (``db.own_tables``). A receipt, a switch or a line of one division can't
+  * the tables: the same names, in the schema ``mg_primus`` (``db.own_tables``). A receipt, a switch or a line of one division can't
     meet the other's, and not one query had to change for it;
   * the mark of its documents in SAP: ``MGP-12`` where Garmin has ``MG-12``. SAP is searched for it before anything is typed.
 
@@ -26,7 +26,7 @@ from typing import Any, Awaitable, Callable, Iterator
 
 from integrations.common.config import settings
 
-TABLES = ("mg_gate", "mg_gate_finish", "mg_gate_switch", "mg_stock_in", "mg_stock_switch", "mg_sale_news")
+TABLES = ("mg_gate", "mg_gate_finish", "mg_gate_switch", "mg_stock_in", "mg_stock_switch", "mg_sale_news", "mg_price", "mg_price_switch")
 
 
 @dataclass(frozen=True)
@@ -49,6 +49,7 @@ class Division:
     schema: str | None = None            # its own copies of TABLES; None = the plain ones
     lock: int = 0                        # added to the advisory lock keys
     billz: bool = True                   # its shops are in BILLZ too: opening prices come from there
+    price_list: int | None = None        # SAP's price list its MG prices come from (prices.py); None = BILLZ's or a person's
     named_customers: bool = False        # a receipt with a customer picked in MG is a person's to finish
     say: tuple[tuple[str, str], ...] = ()                                    # Garmin's words → its own, see ``words``
 
@@ -79,6 +80,11 @@ class Division:
     @property
     def news_roles(self) -> str:
         return self._setting("news_roles")
+
+    @property
+    def rate(self) -> str:
+        """Which of the bank's two rates turns SAP's prices into so'm (prices.py); only with ``price_list``."""
+        return self._setting("rate").strip().lower() or "sell"
 
     # ---- documents and money
     def owns(self, ref: Any) -> bool:
@@ -131,9 +137,9 @@ GARMIN = Division(
     shop_cash={("abay", "cash"): "50210", ("abay", "cash 999"): "50211", ("minor", "cash"): "50220", ("minor", "cash 999"): "50221"})
 
 PRIMUS = Division(
-    key="primus", title="Primus", mark="MGP", schema="mg_primus", lock=10, billz=False, named_customers=True,
+    key="primus", title="Primus", mark="MGP", schema="mg_primus", lock=10, billz=False, price_list=1, named_customers=True,
     fields={"login": "mg_primus_login", "password": "mg_primus_password", "warehouses": "mg_primus_sap_warehouses",
-            "card_code": "mg_primus_sap_card_code", "news_roles": "mg_primus_sale_news_roles"},
+            "card_code": "mg_primus_sap_card_code", "news_roles": "mg_primus_sale_news_roles", "rate": "mg_primus_rate"},
     # Shaxzod, 24.12; every one looked up in SAP's chart of accounts the same day. A bank transfer (51110) is accounting's, as at Garmin.
     accounts={"uzcard": "57101", "click": "57155", "payme": "57106"},
     sellers=(Seller(re.compile(r"g.?iyosiddin|[гғ]иёсиддин", re.I), {"cash": "50110", "cash 999": "50111"}),
@@ -152,7 +158,7 @@ PRIMUS = Division(
          (" (масалан, кабеллар)", ""), ("</b> (соатлар)", "</b>"), ("бошқа соатники бўлиб", "бошқа товарники бўлиб"),
          ("• Икки соат сотилса", "• Икки дона сотилса"), ("• Соат SAP'да ҳали", "• Товар SAP'да ҳали"),
          ("нархлар BILLZ'дан олинади.",
-          "лекин нархсиз: Primus BILLZ'да йўқ. Товарлар нофаол бўлиб туради, нархини MG'да ўзингиз қўйиб, фаоллаштирасиз."),
+          "лекин нархсиз: Primus BILLZ'да йўқ. Товарлар нофаол бўлиб туради: 💲 ёқилса, SAP'да нархи борлари ўзи нархланиб фаол бўлади."),
          ("MG'да йўқ товарга BILLZ нархи қўйилади, нархи топилмаса, у нофаол бўлиб туради.",
           "MG'да йўқ товар нархсиз киради ва нофаол бўлиб туради.")))
 

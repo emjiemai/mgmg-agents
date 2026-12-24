@@ -163,6 +163,7 @@ class Settings(BaseSettings):
     mg_primus_password: SecretStr = SecretStr("")
     mg_primus_sap_warehouses: str = ""           # "Primus=01,07,08"; none that Garmin's setting has
     mg_primus_sap_card_code: str = ""
+    mg_primus_rate: str = "sell"                 # Kapitalbank's rate for SAP's dollar / euro prices: sell or buy (mg_shop/prices.py)
     mg_primus_sale_news_roles: str = ""          # who hears of every Primus receipt at once; empty = nobody
 
     # --- Billz → SAP check (agents/billz-sap-check, 2026-10-03) ---
@@ -206,6 +207,8 @@ class Settings(BaseSettings):
     # --- EMJIEM Hub (GET /hub/feed, integrations/api/hub_feed.py, 2026-12-12) ---
     # Render generates it on mgmg-api and copies it into the Hub (render.yaml); empty = /hub/feed doesn't exist.
     hub_feed_secret: SecretStr = SecretStr("")
+    # The Boss's own Claude reads the data with this key (POST /mcp, integrations/api/claude_door.py, 2026-12-24); empty = /mcp doesn't exist.
+    boss_claude_key: SecretStr = SecretStr("")
     # Personal windows (/sahifa, integrations/hub/, 2026-12-14): the Hub's public address for the one-time links;
     # empty = /sahifa says the page isn't set up. The Hub trades a link for a session with HUB_FEED_SECRET.
     hub_public_url: str = ""

@@ -224,6 +224,7 @@ async def fetch_read_only(query: str, params: Any = None, timeout: str = "10s") 
 
 
 ANALYST_ROLES = frozenset({"mgmg_analyst_director", "mgmg_analyst_sap"})  # = org_bot.sql_catalog.ROLES
+BOSS_CLAUDE_ROLE = "mgmg_boss_claude"  # api/claude_door.py (2026-12-24): SELECT on every table but the private ones
 _analyst_ready: dict[str, Any] = {"value": None, "at": 0.0}
 
 
@@ -244,7 +245,7 @@ async def fetch_analyst(
     Raises:
         psycopg.Error: the server's error (sqlstate, message, hint) — the caller hands it back to the model.
     """
-    if role not in ANALYST_ROLES:
+    if role not in ANALYST_ROLES | {BOSS_CLAUDE_ROLE}:
         raise ValueError(f"not an analyst role: {role!r}")
     if not (timeout[:-1].isdigit() and timeout.endswith("s")):
         raise ValueError(f"timeout must look like '4s', got {timeout!r}")
@@ -254,7 +255,7 @@ async def fetch_analyst(
             async with conn.cursor(row_factory=psycopg.rows.tuple_row) as cur:
                 await cur.execute("SET TRANSACTION READ ONLY")
                 await cur.execute(f"SET LOCAL ROLE {role}")
-                await cur.execute("SET LOCAL search_path = analyst, pg_catalog")
+                await cur.execute("SET LOCAL search_path = analyst, " + ("public, mg_primus, " if role == BOSS_CLAUDE_ROLE else "") + "pg_catalog")
                 await cur.execute(f"SET LOCAL statement_timeout = '{timeout}'")
                 await cur.execute("SET LOCAL lock_timeout = '1s'")
                 await cur.execute("SET LOCAL work_mem = '8MB'")

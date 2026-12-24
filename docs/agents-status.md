@@ -136,6 +136,8 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
+- 2026-12-24 (5): the Boss's own Claude reads the data (`api/claude_door.py`, `POST /mcp`, spec 43), read only; waits for the key to be copied into the Boss's connector.
+- 2026-12-24 (4): MG Primus — prices from SAP's list × Kapitalbank's rate (`mg_shop/prices.py`, office program 9, spec 42 «Prices from SAP»), 💲 off.
 - 2026-12-24 (3): MG ↔ SAP for the Primus division (`mg_shop/division.py`, schema `mg_primus`, `/mgkirim_primus`, `/mgsotuv_primus`, spec 42 «Primus»): opening stock in (251 goods) and sales as drafts on since 24.12 16:42; waits for prices (`mg-sap-look.mjs --prices` looks for them in SAP), the first test sale and the owner's decisions (customer, warehouses 14 / 15).
 - 2026-12-24 (2): MG → SAP gate — office program 7: a return takes the batch / serial number from our own record of the sale, SAP's lists don't show them (trial on the real SAP: money back and plain goods right); a trial payment draft can't stay in SAP any more when the line goes down. ↩️ on since 24.12 10:57 (Murod), program 7 in the office since 11:50, `--try-return` READY on the real SAP: live. The first return and the first exchange wait for ✅.
 - 2026-12-24: MG → SAP gate — returns, cancelled sales and exchanges by themselves (`give_back.py`, spec 42), ↩️ off; waits for the office program + `--try-return` READY, MG's roles, accounting's yes.

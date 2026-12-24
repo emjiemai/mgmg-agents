@@ -663,4 +663,13 @@ async def screen() -> tuple[str, dict[str, Any]]:
                 "(масалан «Abay=G.A._01,G.A._02;Minor=05»). MG фойдаланувчисининг ҳуқуқлари: "
                 + ", ".join(f"«{x}»" for x in RIGHTS.values()) + "."), {"inline_keyboard": []}
     sw = await switch()
-    return overview(sw, shops, await last_push(), await counts(all_warehouses(shops)), await check()), buttons(sw, not_opened(shops, sw))
+    text, keyboard = overview(sw, shops, await last_push(), await counts(all_warehouses(shops)), await check()), buttons(sw, not_opened(shops, sw))
+    if division.now().price_list is None:
+        return text, keyboard
+    from integrations.common.db import fetch_one  # Primus: SAP's prices too (prices.py, 2026-12-24)
+    from integrations.mg_shop import prices
+
+    own, office = await prices.switch(), await fetch_one("SELECT program FROM mg_gate_switch")
+    head, _, tail = text.rpartition("\n\n")
+    return (f"{head}\n\n{prices.line(own, office and office['program'])}\n\n{tail}",
+            {"inline_keyboard": keyboard["inline_keyboard"] + [prices.buttons(own, SWITCH_PREFIX)]})

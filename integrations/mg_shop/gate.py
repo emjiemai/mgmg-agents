@@ -53,7 +53,7 @@ from typing import Any, Callable
 import httpx
 
 from integrations.common.logging_setup import setup_logging
-from integrations.mg_shop import division, finish, sap_drafts
+from integrations.mg_shop import division, finish, prices, sap_drafts
 from integrations.mg_shop.client import MgShopClient, MgShopError, configured
 
 log = setup_logging("mg_gate")
@@ -425,6 +425,8 @@ async def exchange(body: dict[str, Any]) -> dict[str, Any]:
 
     One answer holds the work of one division: Primus's only when Garmin has none, and only for a program that knows its receipts. Whatever
     goes wrong with Primus never reaches Garmin's answer; an answer about a Primus sale that gets lost so is asked for again, like any other."""
+    if body.get("prices"):  # SAP's price list, read by the program because our last answer asked for it (prices.py)
+        return await prices.take(body["prices"])
     results, finished, program = body.get("results") or [], body.get("finished") or [], body.get("program") or 1
     if not isinstance(results, list) or len(results) > 50 or not isinstance(program, int):
         return {"ok": False, "error": "results must be a short list"}
@@ -442,11 +444,14 @@ async def exchange(body: dict[str, Any]) -> dict[str, Any]:
     with division.use(division.PRIMUS) as primus:
         try:
             other = await _exchange(mine(primus), program, not answer["docs"] and not answer["finish"])
+            if body.get("take") and not (answer["docs"] or answer["finish"] or other["docs"] or other["finish"]):  # sales first
+                answer["prices"] = await prices.wanted(program)
         except Exception as exc:  # noqa: BLE001
             log.error("mg gate: Primus's part failed: {}", type(exc).__name__)
             return answer
     return {"ok": True, "enabled": answer["enabled"] or other["enabled"], "gates": answer["gates"] | {primus.key: other["enabled"]},
             "docs": answer["docs"] or other["docs"], "finish": answer["finish"] or other["finish"], "waiting": answer["waiting"] + other["waiting"],
+            **({"prices": answer["prices"]} if answer.get("prices") else {}),
             "places": sorted({*answer["places"], *other["places"]})}
 
 

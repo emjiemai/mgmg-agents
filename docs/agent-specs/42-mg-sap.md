@@ -274,7 +274,7 @@ shop, «Primus», whose receipts start at №1 again.
 | | Garmin | Primus |
 | --- | --- | --- |
 | Settings | `MG_SHOP_LOGIN` / `_PASSWORD`, `MG_SAP_WAREHOUSES`, `MG_SAP_CARD_CODE`, `MG_SALE_NEWS_ROLES` | `MG_PRIMUS_LOGIN` / `_PASSWORD`, `MG_PRIMUS_SAP_WAREHOUSES`, `MG_PRIMUS_SAP_CARD_CODE`, `MG_PRIMUS_SALE_NEWS_ROLES` (empty = nobody); `MG_SHOP_URL` is shared |
-| Tables | `mg_gate` … in `public` | the same six names in the schema `mg_primus` (`db.own_tables`: `SET LOCAL search_path`, per transaction). One of them missing → nothing is read or written, never Garmin's instead |
+| Tables | `mg_gate` … in `public` | the same names in the schema `mg_primus` (`db.own_tables`: `SET LOCAL search_path`, per transaction). One of them missing → nothing is read or written, never Garmin's instead |
 | Mark in SAP | `MG-12`, `MG-12-R`, `MG-12 P1` | `MGP-12`, `MGP-12-R`, `MGP-12 P1`; a CHECK in each table refuses the other's mark |
 | Admin Bot | `/mgkirim`, `/mgsotuv` | `/mgkirim_primus`, `/mgsotuv_primus` (buttons `mgip:`, `mggp:`) |
 
@@ -298,13 +298,31 @@ other way of paying (Humo, Visa … have no account yet), or an account in MG th
 * **Customers.** Primus sells to companies: 42 of its recent invoices went to 34 different named customers; `CP00425` «B2C Primus» is the walk-in one.
   A receipt with a customer picked in MG stays a **draft** (`customer`): accounting picks SAP's customer. Without one it goes to
   `MG_PRIMUS_SAP_CARD_CODE`.
-* **Prices.** BILLZ doesn't know Primus. 📥 brings SAP's quantities on inactive cards without a price; people set prices in MG. SAP's own price lists may help:
+* **Prices.** BILLZ doesn't know Primus. 📥 brings SAP's quantities on inactive cards without a price; prices come from SAP's own list («Prices from SAP» below).
   `mg-sap-look.mjs --prices` (reads only) counts how many of the goods each list prices, `--list N` writes them into a file for MG's import (by SKU, without
   quantities; tried on MG's own code: prices change, no card or stock is added). Our pushed SAP data has only cost prices; 26 of the 260 goods were sold since September.
 * **A warehouse belongs to one division.** One that is in both settings stops Primus (`whs_twice`), not Garmin.
 * **Salesperson.** SAP has «Махкамов Ғиёсиддин» and «Зунунов Абдукарим»; found by the same name pattern when the names don't match exactly.
 
-**Office program 8** serves both: it says `program: 8` in every call; the server gives it Primus's work only when Garmin has none, never both
+### Prices from SAP (24.12, `integrations/mg_shop/prices.py`, `rates.py`; office program 9; 💲 on `/mgkirim_primus`, off until pressed)
+
+The owner: «MG ga kiritildimi osha narxda SAPga kirish kerak» (no tax on top), «Kapitalbankdan olish kerak, ozgargan vaqti ozgairshi kerak», «Primusga yevroda ham
+kiritilarkan», the goods without a price: «hozircha teginmay tur».
+
+* **From where:** SAP's price list №1 «Розничный» (looked at on the real SAP 24.12: 172 of the 251 goods in stock have a price there, 171 in dollars, 1 in so'm; list 2 has none).
+  Our server asks the office program for it every 3 hours, and at once after 💲 «now»; it only reads SAP's `Items`. Sales always go first.
+* **What it becomes:** price × Kapitalbank's rate, whole so'm. Dollars and euros; any other currency is left alone and counted. The bank's own site refuses
+  programs, so the rate is read from bank.uz's page of that bank and compared with the Central Bank's (more than 12 % apart, or not changed for 14 days = not used).
+  `MG_PRIMUS_RATE`: `sell` (empty = this; the price at which the bank sells the currency) or `buy`.
+* **When:** the rate and MG are looked at every 30 minutes. No rate, no list or no MG → MG keeps the prices it has, the admin is told once.
+* **Whose price:** only a price that is empty or that we put there is changed (`mg_price.put` / `trying`); one a person typed into MG stays.
+* **Active:** a card is made active once, after MG itself shows its new price; one a person puts away later stays away. Never at price 0. Goods without a price in SAP stay inactive.
+* The same price goes to SAP with the sale (`PriceAfterVAT`), as before.
+
+Tried 24.12 with the real office program, a pretend SAP and MG's own code (644067b): prices, stock untouched, no card made, a person's price, a lost answer, a changed rate,
+a price gone from SAP, a sale at that price. **Not yet switched on.**
+
+**Office program 8** (9 since the prices) serves both: it says `program: 8` in every call; the server gives it Primus's work only when Garmin has none, never both
 in one answer. Program 7 gets Garmin's work as before, Primus's receipts wait and `/mgsotuv_primus` says why.
 
 **Tried** 24.12 against MG 644067b, the real office program and a pretend SAP: seven stories, more than 70 random days with both divisions

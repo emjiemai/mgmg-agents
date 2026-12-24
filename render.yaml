@@ -73,6 +73,10 @@ services:
       # generates it once here and copies it into emjiem-hub below on every Blueprint sync. Empty = /hub/feed is 404.
       - key: HUB_FEED_SECRET
         generateValue: true
+      # The Boss's own Claude reads the company's data with this key (POST /mcp, read only, integrations/api/claude_door.py,
+      # 2026-12-24): Render generates it once; IT copies it into the Boss's connector and shows it to nobody. Change it = the door closes.
+      - key: BOSS_CLAUDE_KEY
+        generateValue: true
       # Personal windows (/sahifa → a one-time link to the Hub, integrations/hub/, 2026-12-14).
       - key: HUB_PUBLIC_URL
         value: https://emjiem-hub.onrender.com
@@ -236,6 +240,9 @@ envVarGroups:
       - key: MG_PRIMUS_SAP_CARD_CODE
         sync: false
       - key: MG_PRIMUS_SALE_NEWS_ROLES
+        sync: false
+      # Which of Kapitalbank's rates turns SAP's dollar and euro prices into so'm (mg_shop/prices.py): empty = sell; or buy.
+      - key: MG_PRIMUS_RATE
         sync: false
       # 1C (Бухгалтерия для Узбекистана on Clobus), OData, read-only
       # (integrations/onec/): the database's .../odata/standard.odata/ address

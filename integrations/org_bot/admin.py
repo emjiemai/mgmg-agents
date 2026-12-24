@@ -1425,6 +1425,17 @@ async def _set_mg_stock_in(target: str, query_id: str, decided_by: str, callback
             await _answer(query_id, division.now().words(stock_in.REFUSED[refused]))
             return f"mg_stock_in_{refused}"
         await _answer(query_id, "⏸ Тўхтатилди" if target == "off" else "▶️ Ёқилди")
+    elif target in ("price_on", "price_off", "price_now") and division.now().price_list is not None:  # SAP's prices → MG (prices.py, 24.12)
+        from integrations.mg_shop import prices
+
+        await _answer(query_id, {"price_on": "💲 Ёқилди", "price_off": "⏸ Тўхтатилди", "price_now": "💲 Янгиланмоқда…"}[target])
+        if target == "price_now":
+            await prices.again()
+            text = prices.notice(await prices.run(run_id), None)
+            if text:
+                await tell_admin(division.now().message(text), run_id)
+        else:
+            await prices.set_switch(target == "price_on", decided_by, run_id)
     else:
         return "mg_stock_in_unknown"
     await _edit(callback, *_mg_words(*await stock_in.screen()), run_id)

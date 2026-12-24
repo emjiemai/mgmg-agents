@@ -17636,8 +17636,9 @@ def test_mg_stock_in_1222() -> None:
         si._mark, si._next_number = real
 
     src = (root / "integrations" / "mg_shop" / "writer.py").read_text(encoding="utf-8")
-    check("the writer's only calls: product, priced cards (opening stock), import, close", sorted(set(re.findall(r'_send\(f?"([^"]+)"', src))),
-          ["/api/documents", "/api/documents/{quote(doc_id, safe='')}/finish", "/api/products", "/api/products/import"])
+    check("the writer's only calls: product, priced cards, active, import, close", sorted(set(re.findall(r'_send\(f?"([^"]+)"', src))),
+          ["/api/documents", "/api/documents/{quote(doc_id, safe='')}/finish", "/api/products", "/api/products/bulk", "/api/products/import"])
+    check("...and the bulk one only ever makes a card active", re.findall(r'"/api/products/bulk", (.+)\)', src), ['{"ids": product_ids, "set": {"archived": 0}}'])
     check_true("a refusal is told from a lost answer", issubclass(MgRefused, Exception) and "exc:  # no answer" in src)
     res = si.Result(stop="rights", stop_names=["Edit <x>"], inactive=["Watch"], cancelled=["кўчириш №5"])
     text = si.notice(res) or ""
@@ -18483,7 +18484,7 @@ def test_mg_gate_returns_1222() -> None:
     import tempfile
     from datetime import datetime, timezone
 
-    from integrations.mg_shop import finish, gate
+    from integrations.mg_shop import finish, gate, prices
     from integrations.mg_shop import sap_drafts as sd
 
     root = Path(__file__).resolve().parents[1]
@@ -18538,8 +18539,8 @@ def test_mg_gate_returns_1222() -> None:
 
     script = root / "scripts" / "mg-setup" / "mg-sales-gate.mjs"
     js = script.read_text(encoding="utf-8")
-    check("office program: it says which one it is", (re.findall(r"JSON\.stringify\(\{ program: (\d+), \.\.\.body \}\)", js), gate.DIVISIONS_PROGRAM > finish.BACK_PROGRAM > finish.SERIAL_PROGRAM > finish.NUMBERS_PROGRAM > finish.PROGRAM > gate.PROGRAM),
-          ([str(gate.DIVISIONS_PROGRAM)], True))
+    check("office program: it says which one it is", (re.findall(r"JSON\.stringify\(\{ program: (\d+), \.\.\.body \}\)", js), prices.PROGRAM > gate.DIVISIONS_PROGRAM > finish.BACK_PROGRAM > finish.SERIAL_PROGRAM > finish.NUMBERS_PROGRAM > finish.PROGRAM > gate.PROGRAM),
+          ([str(prices.PROGRAM)], True))
     check("...only drafts are ever deleted", re.findall(r"'DELETE', ([^,)]+)", js), ["`Drafts(${mine}", "`Drafts(${drafts[0]}", "`PaymentDrafts(${n}", "`PaymentDrafts(${n}"]
           + ["`Drafts(${n}"] * 4)  # the last four: the two trials' own (MG-TRY)
     bank, card = {"sap_by_hand": 1}, {"sap_by_hand": 0}
@@ -18657,7 +18658,7 @@ def test_mg_primus_1224() -> None:
     check("the settings are read through the division only", [n for n, t in mods.items() if n != "division.py" and re.search(
         r"settings\.mg_(shop_login|shop_password|sap_warehouses|sap_card_code|sale_news_roles|primus)", t)], [])
     fields = type(settings).model_fields
-    check("every setting it names exists, and none is shared", ([f for d in division.ALL for f in d.fields.values() if f not in fields], len({f for d in division.ALL for f in d.fields.values()})), ([], 10))
+    check("every setting it names exists, and none is shared", ([f for d in division.ALL for f in d.fields.values() if f not in fields], len({f for d in division.ALL for f in d.fields.values()})), ([], 11))
     env = (root / "render.yaml").read_text(encoding="utf-8")
     check_true("they are in render.yaml, typed by hand; Primus's sale messages go to nobody by default", all(f"- key: {PR.env(x)}\n        sync: false" in env for x in PR.fields) and fields["mg_primus_sale_news_roles"].default == "")
     kept = division.Own(float)
@@ -18698,11 +18699,11 @@ def test_mg_primus_1224() -> None:
                 db._own_ready.clear()
         return " | ".join(s for s in sent if "pg_tables" not in s)
     check("Primus: its own tables first, for that transaction only; one table missing = nothing at all, never Garmin's; Garmin's queries as they were",
-          [asyncio.run(through(n, d)) for n, d in ((6, PR), (5, PR), (0, GA))],
+          [asyncio.run(through(n, d)) for n, d in ((8, PR), (7, PR), (0, GA))],
           ["SET LOCAL search_path TO mg_primus, public | UPDATE mg_gate SET x = 1", "stopped", "UPDATE mg_gate SET x = 1"])
     schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
     block = schema[schema.index("CREATE SCHEMA IF NOT EXISTS mg_primus;"):]
-    check("the schema copies the same six, after all of Garmin's columns", (sorted(re.findall(r"'(mg_\w+)'", block.split("ARRAY[")[1].split("]")[0])), "ALTER TABLE mg_g" in block, "LIKE public.%I INCLUDING ALL" in block), (sorted(division.TABLES), False, True))
+    check("the schema copies the same eight, after all of Garmin's columns", (sorted(re.findall(r"'(mg_\w+)'", block.split("ARRAY[")[1].split("]")[0])), "ALTER TABLE mg_g" in block, "LIKE public.%I INCLUDING ALL" in block), (sorted(division.TABLES), False, True))
     check_true("a receipt can't stand among the other division's", "CHECK (ref LIKE 'MG-%')" in block and "mg_primus.mg_gate ADD CONSTRAINT mg_gate_primus_mark CHECK (ref LIKE 'MGP-%')" in block)
     used = {t for n, src in mods.items() if n != "division.py" for t in re.findall(r"(?:FROM|INTO|UPDATE|JOIN) (mg_\w+)", src)}
     check("no table of this package is left out", sorted(used - set(division.TABLES) - {"mg_sap_drafts"}), [])
@@ -19152,6 +19153,166 @@ def test_sap_no_admin_1215() -> None:
                "no-admin/make_bundle.py" in readme and "setup.ps1" in readme)
 
 
+def test_mg_prices_1224() -> None:
+    """24.12.2026: SAP's price list × Kapitalbank's rate → MG's prices for Primus (mg_shop/prices.py, rates.py, spec 42)."""
+    print("SAP prices -> MG Primus (24.12.2026)")
+    import asyncio
+    import re
+    from datetime import datetime
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from integrations.mg_shop import division, gate, prices, rates
+
+    root = Path(__file__).resolve().parent.parent
+
+    # ---- the bank's rate
+    def row(ccy: str, name: str, buy: str, sell: str, at: str) -> str:
+        return (f'<div class="row"><span> Kod</span><a href="/x"><span>{ccy}</span></a><span> Birlik</span><span> 1 </span><span> Valyuta</span><span>{name}</span>'
+                f'<span> Sotib olish</span><span>{buy}</span><span> Sotish</span><span>{sell}</span><span> Yangilanish vaqti</span><span>{at}</span></div>')
+    top, at = "<title>Kapitalbank</title> USD 1 Sotish 99 BANKLARDAGI RASMIY KURS ", "24.12.2026 17:01"
+    page = top + row("USD", "AQSH dollari", "12 055", "12\xa0140", at) + row("EUR", "Yevro", "12 390", "13 080,50", at) + row("USD", "AQSH dollari", "1", "2", at)
+    check("both currencies, the side asked for, spaces and commas read", (rates.parse(page, "sell"), rates.parse(page, "buy")), (({"USD": 12140.0, "EUR": 13080.5}, at), ({"USD": 12055.0, "EUR": 12390.0}, at)))
+
+    def refused(call) -> str:
+        try:
+            call()
+        except rates.RateError as exc:
+            return str(exc)
+        return ""
+    check_true("another page, or one currency missing = no rate, never half of one", refused(lambda: rates.parse("<p>x</p>", "sell")) and "EUR" in refused(lambda: rates.parse(top + row("USD", "AQSH dollari", "1", "2", at), "sell")))
+    central, now = [{"Ccy": "USD", "Rate": "12064.88", "Nominal": "1"}, {"Ccy": "EUR", "Rate": "12600", "Nominal": "1"}], datetime(2026, 12, 25, 9)
+    check("near the Central Bank's and recent: good; a slipped digit, an old one or an unknown currency: not",
+          [bool(refused(lambda: rates.check(som, when, c, now))) for som, when, c in (({"USD": 12140.0, "EUR": 13080.0}, at, central), ({"USD": 1214.0, "EUR": 13080.0}, at, central),
+                                                                                      ({"USD": 12140.0}, "01.12.2026 09:00", central), ({"USD": 12140.0}, at, []))], [False, True, True, True])
+    r = rates.Rates({"USD": 12140.0, "EUR": 13080.0}, at, "sell")
+    check("whole so'm; so'm as it is; no rate for others", (r.price(3.37, "USD"), r.price(100, "EUR"), r.price(45000, "UZS"), r.price(7, "RUB")), (40912, 1308000, 45000, None))
+
+    # ---- whose price it is
+    def card(sku, retail=0, **more): return {"id": sku, "sku": sku, "retail": retail, "type": "product", **more}
+    def own(price, cur="USD", put=None, trying=None, code="x"): return {"code": code, "price": price, "currency": cur, "put": put, "trying": trying, "opened": False}
+    rows = {"new": own(1), "ours": own(1, put=12000), "lost": own(1, trying=12100), "person": own(1, put=12000), "same": own(1), "none": own(None), "zero": own(0.00001), "rub": own(5, "RUB"), "twice": own(1), "many": own(1)}
+    res = prices.Result()
+    todo = prices.plan([card("NEW"), card("ours", 12000), card("lost", 12100), card("person", 15000), card("same", 12140), card("none", 500), card("zero"), card("rub"),
+                        card("twice"), {**card("twice"), "id": "2"}, card("many", is_variative=1), card("not in SAP"), card("")], rows, r, res)
+    check("changed: an empty price, ours, and one whose answer got lost; never a person's, never two cards of one code", ([p["sku"] for p, _, _ in todo], {s for _, _, s in todo}), (["NEW", "ours", "lost", "same"], {12140}))
+    check("the others are counted", (res.priced, res.own, res.empty, res.foreign), (4, 1, 2, 1))
+
+    # ---- the list from the office
+    ok_list = {"division": "primus", "list": 1, "rows": [["A", 1.5, "USD"]]}
+    bad = [None, {}, {**ok_list, "division": "garmin"}, {**ok_list, "list": 2}, {**ok_list, "rows": []}, {**ok_list, "rows": [["A", -1, "USD"]]}, {**ok_list, "rows": [["A", float("nan"), "USD"]]},
+           {**ok_list, "rows": [["A", True, "USD"]]}, {**ok_list, "rows": [["", 1, "USD"]]}, {**ok_list, "rows": [["A", 1]]}, {**ok_list, "rows": [["A", 1, "USD"]] * (prices.ROWS_MAX + 1)}]
+    check("a list that isn't right is refused whole, before the database", [asyncio.run(prices.take(x))["ok"] for x in bad], [False] * len(bad))
+    check("Garmin has none of it: its prices are BILLZ's", (division.GARMIN.price_list, division.PRIMUS.price_list, asyncio.run(prices.wanted(9)), asyncio.run(prices.run("r")).status), (None, 1, None, "off"))
+    with division.use(division.PRIMUS):
+        check("an older office program isn't asked", asyncio.run(prices.wanted(prices.PROGRAM - 1)), None)
+
+    async def exchange(program: int, docs: list, asks) -> dict:
+        async def half(body, program, idle=True): return {"ok": True, "enabled": True, "docs": docs, "finish": [], "waiting": 0, "places": []}
+        with patch.object(gate, "_exchange", half), patch.object(prices, "wanted", asks):
+            return await gate.exchange({"take": True, "program": program})
+    asked: list[int] = []
+
+    async def asks(program): asked.append(program); return {"list": 1}
+    check("sales first: prices are asked for only when there is nothing else to do", ("prices" in asyncio.run(exchange(9, [{"ref": "MG-1"}], asks)), "prices" in asyncio.run(exchange(9, [], asks)), asked), (False, True, [9]))
+
+    async def broken(program): raise RuntimeError("x")
+    check("a fault about prices never holds up a sale", asyncio.run(exchange(9, [], broken))["ok"], True)
+    js = (root / "scripts" / "mg-setup" / "mg-sales-gate.mjs").read_text(encoding="utf-8")
+    part = js[js.index("const priceList ="):js.index("let results = []")]
+    check("the office program only reads SAP for it", (re.findall(r"sap\('(\w+)', `(\w+)", part), "await priceList(prices).catch(" in js), ([("GET", "Items")], True))
+
+    # ---- what the admin sees: no price, only the bank's rate and counts
+    from integrations.common.timeutil import now_utc
+    sw = {"enabled": True, "read_at": now_utc(), "rates": {"USD": 12140.0, "EUR": 13080.0, "at": at, "side": "sell"}, "counts": {"priced": 172, "empty": 79, "own": 0, "foreign": 0}, "stop": None}
+    text = prices.line(sw, 9)
+    check_true("the screen: rate, time, counts", all(x in text for x in ("12 140", "13 080", "сотиш", at, "172 та", "79 та")))
+    check_true("off, waiting and an old program say so", "ўчиқ" in prices.line(None, 9) and "кутилмоқда" in prices.line({**sw, "read_at": None}, 9) and "эски" in prices.line({**sw, "read_at": None}, 8))
+    check("told once that it stopped; told how many became active; silent otherwise", [bool(prices.notice(x, y)) for x, y in ((prices.Result(stop="a"), None), (prices.Result(stop="a"), "a"), (prices.Result(opened=3), None), (prices.Result(changed=9), None))], [True, False, True, False])
+
+
+def test_boss_claude_1224() -> None:
+    """24.12.2026: the Boss's own Claude reads the data through POST /mcp: one key, read only, no private talks (api/claude_door.py, spec 43)."""
+    print("The Boss's Claude: POST /mcp (24.12.2026)")
+    import re
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from fastapi.testclient import TestClient
+    from pydantic import SecretStr
+
+    from integrations.api import app as api_app
+    from integrations.api import claude_door as door
+    from integrations.common import db
+    from integrations.common.config import settings
+    from integrations.org_bot import analyst, sql_guard
+
+    root, http, key = Path(__file__).resolve().parent.parent, TestClient(api_app.app), "k" * 30
+    good = {"Authorization": f"Bearer {key}"}
+
+    def rpc(method, params=None, headers=None, **more):
+        return http.post("/mcp", headers=good if headers is None else headers, json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}, **more})
+    with patch.object(settings, "boss_claude_key", SecretStr("")):
+        check("no key set in Render: the address doesn't exist, whatever is sent", (rpc("ping").status_code, rpc("ping", headers={"Authorization": "Bearer "}).status_code), (404, 404))
+    with patch.object(settings, "boss_claude_key", SecretStr(key)):
+        check("wrong or missing key: 401, and nothing that would start a sign-in", [(r.status_code, "www-authenticate" in r.headers) for r in (rpc("ping", headers=h) for h in ({}, {"Authorization": "Bearer x"}, {"X-API-Key": key[:-1]}))], [(401, False)] * 3)
+        check("the key as Claude's form sends it", [rpc("ping", headers=h).status_code for h in (good, {"Authorization": key}, {"X-API-Key": key})], [200] * 3)
+        check("only POST; no sign-in pages", (http.get("/mcp", headers=good).status_code, http.delete("/mcp", headers=good).status_code, http.get("/.well-known/oauth-protected-resource/mcp").status_code), (405, 405, 404))
+        old = rpc("initialize", {"protocolVersion": "2025-06-18"}).json()["result"]
+        check("the older protocol", (old["protocolVersion"], old["capabilities"], rpc("initialize", {"protocolVersion": "1999"}).json()["result"]["protocolVersion"]), ("2025-06-18", {"tools": {}}, door.OLD[0]))
+        meta = {"_meta": {door.META + "protocolVersion": door.NEW, door.META + "clientCapabilities": {}}}
+        def new(method, params=None, **h): return rpc(method, {**meta, **(params or {})}, {**good, "MCP-Protocol-Version": door.NEW, "Mcp-Method": method, **h})
+        found = new("server/discover").json()["result"]
+        check("the 2026-07-28 one", (found["resultType"], door.NEW in found["supportedVersions"], new("tools/list").json()["result"]["cacheScope"], new("initialize").status_code), ("complete", True, "private", 404))
+        check("its rules: headers must match, the version must be known", [(r.status_code, r.json()["error"]["code"]) for r in (new("tools/list", **{"Mcp-Method": "x"}), rpc("tools/list", {"_meta": {door.META + "protocolVersion": "2030-01-01"}}))], [(400, -32020), (400, -32022)])
+        tools = rpc("tools/list").json()["result"]["tools"]
+        check_true("every tool is marked read-only, none sends a file or presses a button", all(t["annotations"]["readOnlyHint"] and re.fullmatch(r"[a-z_]+", t["name"]) for t in tools)
+                   and not {"open_screen", "make_document", "make_chart", "make_diagram", "query_db"} & {t["name"] for t in tools} and not any({"excel", "file"} & set(t["inputSchema"]["properties"]) for t in tools))
+        check("the analyst's own tools, all of them known there", sorted(set(door._LIVE) - set(analyst.HANDLERS)), [])
+
+        logged: list[dict] = []
+        async def log_action(**k): logged.append(k)
+        async def known(): return [{"schema": "public", "name": "tasks", "is_view": False, "about_rows": 5, "columns": [["id", "uuid"]]}]
+        async def fetch(sql, role, timeout, rows): return ["a", "b"], [(1, "x" * 60_000), (2, "y" * 60_000)], False
+        with patch.object(db, "log_action", log_action), patch.object(door, "known", known), patch.object(db, "fetch_analyst", fetch):
+            r = rpc("tools/call", {"name": "query", "arguments": {"sql": "SELECT a, b FROM tasks"}}).json()["result"]
+            check("a long answer is cut and says so", (r["isError"], r["content"][0]["text"].endswith('"more":true}'), len(r["content"][0]["text"]) < door.CHARS_MAX), (False, True, True))
+            no = rpc("tools/call", {"name": "query", "arguments": {"sql": "SELECT secret FROM ai_chat_turns"}}).json()["result"]
+            check("a refusal is an answer with the reason", (no["isError"], "no table" in no["content"][0]["text"]), (True, True))
+        check("written down: tool, time and count, never the question or the data", (sorted({k for x in logged for k in x["payload"]}), any("secret" in str(x) or "xxxx" in str(x) for x in logged)), (["rows"], False))
+
+    # ---- the SQL
+    may = frozenset({"public.tasks", "public.mg_gate", "analyst.sap_sales_docs", "mg_primus.mg_gate"})
+    def fits(sql: str) -> bool:
+        try:
+            sql_guard.validate(sql, may, home=door.SCHEMAS)
+        except sql_guard.SqlRejected:
+            return False
+        return True
+    fine = ["SELECT * FROM tasks", "SELECT count(*) FROM mg_primus.mg_gate", "SELECT sum(total_som) FROM analyst.sap_sales_docs WHERE name_key LIKE '%' || analyst.name_key('Хилтон') || '%'",
+            "SELECT ref, l->>'ItemCode' FROM mg_gate, jsonb_array_elements(body->'DocumentLines') AS l", "WITH a AS (SELECT status FROM tasks) SELECT status, count(*) FROM a GROUP BY 1"]
+    no = ["DELETE FROM tasks", "SELECT 1; DROP TABLE tasks", "WITH x AS (UPDATE tasks SET status = 'a' RETURNING *) SELECT * FROM x", "SELECT * FROM ai_chat_turns", "SELECT * FROM public.pending_relays", "SELECT * FROM hub_links_used",
+          "SELECT set_config('role', 'none', false)", "SELECT pg_sleep(9)", "SELECT * FROM pg_authid", "SELECT * FROM pg_read_file('x')", "SELECT * FROM information_schema.tables", "SELECT * INTO x FROM tasks", "SELECT * FROM tasks FOR UPDATE",
+          "SELECT query_to_xml('select 1', true, true, '')", "SELECT * FROM dblink('a', 'b') AS t(x int)", "SELECT public.set_config('a', 'b', true)", "WITH tasks AS (SELECT 1) SELECT * FROM tasks", "COPY tasks TO 'x'", "SET ROLE x"]
+    check("what may run, and what never", ([q for q in fine if not fits(q)], [q for q in no if fits(q)]), ([], []))
+    def analysts(sql: str) -> bool:
+        try:
+            sql_guard.validate(sql, frozenset({"sap_sales_docs"}))
+        except sql_guard.SqlRejected:
+            return False
+        return True
+    check("the Telegram analyst's own rules are as narrow as before", [analysts(q) for q in ("SELECT 1 FROM sap_sales_docs", "SELECT * FROM public.tasks", "SELECT jsonb_array_length('[]') FROM sap_sales_docs", "SELECT * FROM generate_series(1, 9)")], [True, False, False, False])
+    schema = (root / "database" / "schema.sql").read_text(encoding="utf-8")
+    block = schema[schema.index("CREATE ROLE mgmg_boss_claude"):]
+    check("the database role: SELECT only, the private tables taken out, last in the file", (sorted(set(re.findall(r"GRANT (\w+)", block))), all(set(re.findall(r"\w+", x)) == door.PRIVATE for x in (re.search(r"REVOKE ALL ON (.+?) FROM", block)[1], re.search(r"NOT IN \((.+?)\)", block)[1])),
+                                                                                                                                                         "CREATE TABLE" in block, db.BOSS_CLAUDE_ROLE), (["SELECT", "USAGE", "mgmg_boss_claude"], True, False, door.ROLE))
+    made = set(re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", schema))
+    check("everything described there exists", sorted(set(door.ABOUT) - made), [])
+    check_true("Render makes the key", "- key: BOSS_CLAUDE_KEY\n        generateValue: true" in (root / "render.yaml").read_text(encoding="utf-8"))
+    src = (root / "integrations" / "api" / "claude_door.py").read_text(encoding="utf-8")
+    check("the log lines name the tool and the error's kind only", [x for x in re.findall(r"log\.\w+\((.+)\)", src) if re.search(r"\b(sql|args|text|rows|exc)\b(?!\))", x)], [])
+
+
 def main() -> int:
     """Run every check.
 
@@ -19255,6 +19416,8 @@ def main() -> int:
         test_mg_numbers_1223,
         test_mg_returns_1224,
         test_mg_primus_1224,
+        test_mg_prices_1224,
+        test_boss_claude_1224,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

@@ -47,7 +47,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
 
 from integrations.ai.openrouter_client import describe_openrouter_key
-from integrations.api import db_viewer, feedback_page, hub_feed, hub_windows, pulse_page, review_page
+from integrations.api import claude_door, db_viewer, feedback_page, hub_feed, hub_windows, pulse_page, review_page
 from integrations.backup import dump as backup_dump
 from integrations.common.config import settings
 from integrations.common.db import close_pool, fetch_one, log_action
@@ -76,6 +76,7 @@ app.include_router(review_page.router)
 app.include_router(pulse_page.router)
 app.include_router(hub_feed.router)
 app.include_router(hub_windows.router)
+app.include_router(claude_door.router)
 app.add_middleware(GZipMiddleware, minimum_size=1024)  # PULSE's chart library and data: ~4× smaller (2026-10-23)
 
 
@@ -185,6 +186,12 @@ async def _report_close_loop() -> None:
             await stock_in.tick()
         except Exception as exc:  # noqa: BLE001 — the next round goes on from where it stopped
             log.error("SAP → MG goods failed: {}", type(exc).__name__)
+        try:  # SAP's price list × Kapitalbank's rate → MG's prices, Primus only (mg_shop/prices.py, 2026-12-24) — when it's on
+            from integrations.mg_shop import prices
+
+            await prices.tick()
+        except Exception as exc:  # noqa: BLE001 — MG keeps the prices it has
+            log.error("SAP prices → MG failed: {}", type(exc).__name__)
         try:  # MG receipts → SAP document drafts, waiting for the office program (mg_shop/gate.py, 2026-12-22) — when it's on
             from integrations.mg_shop import gate
 

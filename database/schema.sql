@@ -2392,14 +2392,39 @@ ALTER TABLE mg_gate_switch ADD COLUMN IF NOT EXISTS back_names TEXT[] NOT NULL D
 ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS original TEXT;                         -- goods came back: the sale they come from; MG-12-R itself, and MG-12 too when it is an exchange
 ALTER TABLE mg_gate_finish ADD COLUMN IF NOT EXISTS swap BOOLEAN NOT NULL DEFAULT FALSE;   -- one half of an exchange
 
--- MG's Primus division (2026-12-24, integrations/mg_shop/division.py, spec 42): the same six tables again, in a schema of their own, because
+-- SAP's price list → MG's prices, for a division BILLZ doesn't know (2026-12-24, integrations/mg_shop/prices.py, spec 42): used in mg_primus
+-- only. put = the price we last saw in MG as ours, trying = the one just sent; any other price there is a person's and stays. Closed on /db.
+CREATE TABLE IF NOT EXISTS mg_price (
+    code        TEXT         PRIMARY KEY,            -- SAP ItemCode = MG's SKU
+    price       NUMERIC,                             -- NULL = SAP has none
+    currency    TEXT         NOT NULL,
+    seen_at     TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    trying      BIGINT,
+    put         BIGINT,                              -- so'm
+    put_at      TIMESTAMPTZ,
+    opened      BOOLEAN      NOT NULL DEFAULT FALSE  -- made active once; never again by us
+);
+CREATE TABLE IF NOT EXISTS mg_price_switch (
+    id          BOOLEAN      PRIMARY KEY DEFAULT TRUE CHECK (id),
+    enabled     BOOLEAN      NOT NULL,
+    set_by      TEXT         NOT NULL,
+    set_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    asked_at    TIMESTAMPTZ,                         -- the office program was last asked for the list
+    read_at     TIMESTAMPTZ,                         -- ... and last sent it
+    rates       JSONB,                               -- Kapitalbank's, as last used
+    stop        TEXT,                                -- why nothing could be done last time
+    counts      JSONB,
+    done_at     TIMESTAMPTZ
+);
+
+-- MG's Primus division (2026-12-24, integrations/mg_shop/division.py, spec 42): the same tables again, in a schema of their own, because
 -- Primus's receipts start at 1 too and its switches are its own. Columns added above follow by themselves; a CHECK changed above does not.
 -- Never read or written through the plain names: db.own_tables sets the search path. Closed on /db like the ones above.
 CREATE SCHEMA IF NOT EXISTS mg_primus;
 DO $$
 DECLARE t TEXT; c RECORD;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['mg_stock_in', 'mg_stock_switch', 'mg_sale_news', 'mg_gate', 'mg_gate_switch', 'mg_gate_finish'] LOOP
+    FOREACH t IN ARRAY ARRAY['mg_stock_in', 'mg_stock_switch', 'mg_sale_news', 'mg_gate', 'mg_gate_switch', 'mg_gate_finish', 'mg_price', 'mg_price_switch'] LOOP
         EXECUTE format('CREATE TABLE IF NOT EXISTS mg_primus.%I (LIKE public.%I INCLUDING ALL)', t, t);
         FOR c IN SELECT a.attname, format_type(a.atttypid, a.atttypmod) AS kind, a.attnotnull, pg_get_expr(d.adbin, d.adrelid) AS standard
                  FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -2423,3 +2448,26 @@ BEGIN
     END IF;
 END $$;
 INSERT INTO mg_primus.mg_sale_news (receipt_id, told_at) VALUES ('start', now()) ON CONFLICT DO NOTHING;
+
+-- The Boss's own Claude (2026-12-24, integrations/api/claude_door.py, spec 43): SELECT on every table and view, nothing else, and not on the
+-- private ones (claude_door.PRIVATE: people's own talks with the work AI, messages they didn't send, sign-in links). Kept last in this
+-- file, so a table added above is covered at the next start. Never fatal: without the role /mcp answers that it can't read.
+DO $$
+DECLARE t RECORD;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mgmg_boss_claude') THEN
+        CREATE ROLE mgmg_boss_claude NOLOGIN;
+    END IF;
+    EXECUTE format('GRANT mgmg_boss_claude TO %I WITH INHERIT FALSE, SET TRUE', current_user);
+    GRANT USAGE ON SCHEMA public, analyst, mg_primus TO mgmg_boss_claude;
+    REVOKE ALL ON ai_chat_turns, pending_relays, hub_links_used FROM mgmg_boss_claude;
+    FOR t IN SELECT c.oid::regclass AS name FROM pg_class c
+             WHERE c.relnamespace IN ('public'::regnamespace, 'analyst'::regnamespace, 'mg_primus'::regnamespace) AND c.relkind IN ('r', 'v')
+               AND pg_has_role(current_user, c.relowner, 'USAGE') AND NOT has_table_privilege('mgmg_boss_claude', c.oid, 'SELECT')
+               AND c.relname NOT IN ('ai_chat_turns', 'pending_relays', 'hub_links_used')
+    LOOP
+        EXECUTE format('GRANT SELECT ON %s TO mgmg_boss_claude', t.name);
+    END LOOP;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'the role of the Boss''s Claude is not set up: %', SQLERRM;
+END $$;
