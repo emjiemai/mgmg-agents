@@ -14,7 +14,7 @@ will give it to him». Code: `integrations/api/claude_door.py`.
 * The key goes into the connector's settings, never into the artifact or a chat. An artifact uses the connector of whoever looks at it, so a
   link opened by somebody else shows no figures.
 
-## What it offers (18 tools, all read-only)
+## What it offers (19 tools, all read-only; `didox_documents` since 25.12, empty until Didox is connected)
 
 | Tool | What |
 | --- | --- |

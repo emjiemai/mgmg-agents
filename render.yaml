@@ -244,6 +244,15 @@ envVarGroups:
       # Which of Kapitalbank's rates turns SAP's dollar and euro prices into so'm (mg_shop/prices.py): empty = sell; or buy.
       - key: MG_PRIMUS_RATE
         sync: false
+      # Didox, e-invoices and acts, read-only (integrations/didox/, spec 44): the partner token from Didox's account
+      # manager, the password of the Didox cabinet, and (better) the INN / ПИНФЛ of a person with viewing rights only;
+      # DIDOX_LOGIN empty = the company itself signs in.
+      - key: DIDOX_PARTNER_TOKEN
+        sync: false
+      - key: DIDOX_LOGIN
+        sync: false
+      - key: DIDOX_PASSWORD
+        sync: false
       # 1C (Бухгалтерия для Узбекистана on Clobus), OData, read-only
       # (integrations/onec/): the database's .../odata/standard.odata/ address
       # and the OData service user's login and password.

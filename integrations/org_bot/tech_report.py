@@ -140,6 +140,20 @@ async def _verifix() -> str:
     return f"жавоб берди · кеча {came} / {judged} киши келиши ёзилган" if judged else "жавоб берди"
 
 
+async def _didox() -> str:
+    """From our own hourly reading (didox/sync.py), not a sign-in of its own: Didox limits them."""
+    from integrations.didox import sync as didox
+
+    st = await didox.state()
+    if didox.held(st):
+        raise RuntimeError(f"{didox.REFUSED.get(st['refused'], st['refused'])} — /didox")
+    if not st.get("read_at"):
+        return "ҳали ўқилмаган (биринчи ўқиш бир соат ичида)"
+    if not didox.fresh(st):
+        raise RuntimeError(f"охирги ўқиш {to_local(st['read_at']):%d.%m %H:%M} — /didox")
+    return f"охирги ўқиш {to_local(st['read_at']):%d.%m %H:%M} · {(st.get('counts') or {}).get('documents', 0)} та ҳужжат"
+
+
 async def _openrouter() -> str:
     from integrations.ai.openrouter_client import describe_openrouter_key
 
@@ -162,6 +176,7 @@ async def gather(now: datetime | None = None) -> TechReport:
         await _probe("1C", settings.onec_configured, _onec),
         await _probe("Billz", settings.billz_configured, _billz),
         await _probe("Verifix", settings.verifix_configured, _verifix),
+        await _probe("Didox", settings.didox_configured, _didox),
         await _probe("AI (OpenRouter)", bool(settings.openrouter_api_key.get_secret_value().strip()), _openrouter),
     ]
 
@@ -301,7 +316,6 @@ def render(r: TechReport) -> str:
                 f"{SAP_KIND_LABELS.get(k, k)} ({n})" for k, n in sorted(r.sap_missing.items())))
     for c in r.connections:
         lines.append(f"{_mark(c.ok)} {c.name}: {escape(c.note)}")
-    lines.append("⚪️ Didox: уланмаган")
 
     lines += ["", "<b>Ҳисоботлар етказилиши</b>",
               f"{_mark(r.brief.startswith('юборилди') if r.brief else False)} Эрталабки брифинг: {escape(r.brief or 'ҳали тузилмаган')}"]

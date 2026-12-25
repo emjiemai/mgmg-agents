@@ -164,6 +164,19 @@ CATALOG: dict[str, tuple[str, str, tuple[tuple[str, str], ...]]] = {
         ("auto_built", "true = put together by the bot from the chat at 22:00, not sent by the person"),
         ("submitted_at", "Tashkent time"), ("late_decision", ""),
         ("person_active", "false = left the company (past rows kept)"))),
+    "didox_documents": ("director", "Didox: e-invoices and acts exchanged with customers and suppliers, ONE ROW PER DOCUMENT, so'm, from "
+                        "01.01.2026, read hourly. No rows at all or captured_at NULL = Didox isn't connected yet: say that, never "
+                        "«no invoices». Invoices = doctype IN ('001','002','008','023'); leave out is_dead for totals. It is the tax "
+                        "side of the same sales SAP and 1C hold: never add them together.", (
+        ("direction", "'sent' = ours to a customer, 'received' = a supplier's to us"),
+        ("doctype", "002/008/023/001 invoice, 005 act, 006/062 power of attorney, 007 contract, 052 reconciliation act, 054 handover act, "
+                    "041 waybill, 000 other"),
+        ("doc_number", ""), ("doc_date", ""),
+        ("status", "1 partner must sign, 2 WE must sign, 3 signed, 4 rejected, 5 deleted, 6/60 agent must sign, 40 invalid, 50 annulled by the tax office"),
+        ("is_waiting", "not signed by everybody yet"), ("is_dead", "rejected, deleted, invalid or annulled"),
+        ("partner_name", "the customer or supplier"), ("name_key", ""), ("partner_inn", ""), ("contract_number", ""),
+        ("amount_som", "with VAT"), ("vat_som", ""), ("factura_type", "0 ordinary, 4/5/8 corrected, 1/6/9 additional"),
+        ("sent_on", ""), ("changed_on", ""), ("captured_at", "last complete reading"))),
 }
 
 RULES = """\
@@ -189,6 +202,11 @@ you ask for. 1C, Billz, Verifix, Garmin data, report texts and files keep their 
 
 # VIEWS (schema analyst)
 """
+
+
+DIDOX_TYPES = {"001": "invoice", "002": "invoice", "008": "invoice", "023": "invoice", "005": "act", "054": "handover act",
+               "052": "reconciliation act", "006": "power of attorney", "062": "power of attorney", "007": "contract", "041": "waybill",
+               "000": "other document", "010": "other document"}
 
 
 def allowed_views(scope: set[str] | None) -> frozenset[str]:

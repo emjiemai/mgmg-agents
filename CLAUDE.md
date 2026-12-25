@@ -79,10 +79,10 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
   Only receipts made by the people ticked there (MG's `cashier_id`), after ↩️, once the sale is real and paid; first return and first exchange each wait for ✅; the number = the one our program sold it with
   (`mg_gate_finish.chosen`; SAP shows an invoice's numbers only when it is opened by itself, never in a list), unclear → a draft.
   An existing real document is never touched; a second credit memo never made. Who may return in MG is set in MG's roles by its owner, not by us.
-  **Primus too (24.12, the owner; `mg_shop/division.py`, spec 42 «Primus»; goods in 16:18, sales as drafts 16:42, the other switches off; prices missing, `mg-sap-look.mjs --prices`):** MG has two divisions = two databases; `with division.use(PRIMUS)` = its own settings (`MG_PRIMUS_…`), tables (schema `mg_primus`,
+  **Primus too (24.12, the owner; `mg_shop/division.py`, spec 42 «Primus»; goods in 16:18, sales as drafts 16:42, the other switches off):** MG has two divisions = two databases; `with division.use(PRIMUS)` = its own settings (`MG_PRIMUS_…`), tables (schema `mg_primus`,
   same names) and mark (`MGP-12`); Admin Bot `/mgkirim_primus`, `/mgsotuv_primus`. Warehouses 01, 07, 08; cash by person (Giyosiddin 50110 / 50111, Abdukarim 50120 / 50121), Uzcard 57101, Click 57155, Payme 57106;
   a customer picked in MG → stays a draft; no BILLZ prices. New code of this package reads settings through `division.now()` only; a new table goes into `division.TABLES`. Not yet tried on the real SAP.
-  **Primus prices (24.12, `mg_shop/prices.py` + `rates.py`, office program 9, 💲 on `/mgkirim_primus`, off until pressed):** SAP list 1 «Розничный» (USD, EUR, so'm; 172 of 251 goods) × Kapitalbank's
+  **Primus prices (24.12, `mg_shop/prices.py` + `rates.py`, office program 9, 💲 on `/mgkirim_primus`; on since 24.12 17:33, 172 goods active, follows the bank):** SAP list 1 «Розничный» (USD, EUR, so'm; 172 of 251 goods) × Kapitalbank's
   selling rate (bank.uz, the bank's own site refuses programs; `MG_PRIMUS_RATE`) → MG, no tax on top, follows the bank; a person's own price in MG is never changed; goods without a price: leave alone (the owner).
   **A message for every MG sale (23.12, `mg_shop/sale_news.py`):** OPS Manager → the Garmin manager only (`MG_SALE_NEWS_ROLES`), ~20 s after Pay, once per receipt; apart from the gate (works while ⏸),
   no buyer's name, not in the message budget (`budget.NOT_COUNTED`).
@@ -146,7 +146,11 @@ MGMG Digital Command Center: Python + FastAPI + PostgreSQL on Render
 - Schema self-applies on startup (`database/schema.sql`, idempotent ALTERs).
 - **SAP ↔ 1C ↔ Billz discrepancy report** (2026-11-02, T-2026-11-0048, `integrations/reconcile/`, spec 31): 09:00
   working days (API loop, `reconcile_runs`) + `/farqlar` — to accounting with SAP + 1C access (Зайнабхон, Russian xlsx)
-  and the Director: sales/payments documents, customers'/suppliers' debt, shop by day, wrong data. AmoCRM, Didox later.
+  and the Director: sales/payments documents, customers'/suppliers' debt, shop by day, wrong data. AmoCRM later.
+- **Didox** (2026-12-25, `integrations/didox/`, spec 44): built, **waits for `DIDOX_PARTNER_TOKEN` / `DIDOX_LOGIN` / `DIDOX_PASSWORD` in Render** (token: Didox's account manager, t.me/Didox_account).
+  Read only, closed in code (three GET addresses, one POST = the sign-in): e-invoices are tax documents, never make / sign / reject / delete one, a draft neither. Hourly → `didox_documents`; three more
+  sheets in the 09:00 report (↔ 1C sales, ↔ 1C purchases, waiting for a signature); analyst tool `didox_documents`, a Didox button on `/xodimlar`; Admin Bot `/didox` (counts only). A refused password is never
+  tried again by itself (Didox blocks accounts). Not yet tried on the real Didox.
 - **Duties register** (2026-11-02, Boss's T-0051/0054/0055, `duties.py`, spec 32): Google Sheet `DUTIES_SHEET_ID`
   («Вазифалар», «Режалар»), else the Boss's 02.11 example (`SEED`); synced 07:30 + Admin `/vazifalar`; `duty_changes`
   history; each person's duties → `employees.responsibilities` (work AI). `/vazifalar` for all. Role `texnik` added.

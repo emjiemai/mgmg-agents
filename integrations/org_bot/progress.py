@@ -41,6 +41,7 @@ TOOL_WORDS: dict[str, str] = {
     "onec_balances": "1C'дан қолдиқларни оляпман",
     "onec_turnovers": "1C'дан айланмаларни оляпман",
     "billz_sales": "дўконлар савдосини Billz'дан оляпман",
+    "didox_documents": "Didox ҳужжатларини кўряпман",
     "supplier_debt_compare": "етказиб берувчилар қарзини 1C ва SAP'да солиштиряпман",
     "garmin_sap": "Garmin бўйича SAP маълумотларини қидиряпман",
     "garmin_data": "Garmin маълумотларини кўряпман",

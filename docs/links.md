@@ -61,6 +61,7 @@ Wrong secret or not set up = "not found". The file only opens with the owner's p
 | ---- | ---- | ---- | ---- |
 | Telegram Bot API | `https://api.telegram.org` | both bots | the bot tokens |
 | OpenRouter (AI) | `https://openrouter.ai/api/v1` | every AI answer | `OPENROUTER_API_KEY` |
+| Didox | `https://api-partners.didox.uz` (test: `https://testapi3.didox.uz`; docs: `https://api-docs.didox.uz`; partner token: `https://t.me/Didox_account`) | e-invoices and acts, read only (spec 44) | `DIDOX_PARTNER_TOKEN`, `DIDOX_LOGIN`, `DIDOX_PASSWORD` |
 | BILLZ | `https://api-admin.billz.ai` (docs: `https://docs.billz.io`) | Garmin shop tills | `BILLZ_SECRET_TOKEN` |
 | Verifix | `https://app.verifix.com` | attendance | `VERIFIX_LOGIN` / `PASSWORD` / `FILIAL_ID` |
 | Google Sheets | `https://sheets.googleapis.com` (login `https://oauth2.googleapis.com/token`) | the leads sheet "POSSIBLE Leads" | `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_LEADS_SHEET_ID` |

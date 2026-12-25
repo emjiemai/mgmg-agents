@@ -137,6 +137,16 @@ class Settings(BaseSettings):
     onec_login: str = ""
     onec_password: SecretStr = SecretStr("")
 
+    # --- Didox: e-invoices and acts, read-only (2026-12-25, integrations/didox/, spec 44) ---
+    # The partner token comes from Didox's account manager (t.me/Didox_account); the password is the one set in the Didox cabinet
+    # (Профиль → Аккаунт). DIDOX_LOGIN = the INN / ПИНФЛ of the person who signs in (best: one with «просмотр» rights only) and then
+    # enters the company; empty = the company signs in itself. The E-IMZO key is never needed here: nothing is signed.
+    didox_url: str = "https://api-partners.didox.uz"
+    didox_partner_token: SecretStr = SecretStr("")
+    didox_login: str = ""
+    didox_password: SecretStr = SecretStr("")
+    didox_company_inn: str = "303984704"   # «Emjiem» МЧЖ, the one organisation in 1C (25.12)
+
     # --- BILLZ 2.0 (shop tills; integrations/billz/) ---
     # The integration key from BILLZ: Настройки → Компания → Ключи интеграции.
     # Read-only use: shop sales in the brief and the Director's answers.
@@ -486,6 +496,12 @@ class Settings(BaseSettings):
             and self.onec_login.strip()
             and self.onec_password.get_secret_value()
         )
+
+    @property
+    def didox_configured(self) -> bool:
+        """Didox's partner token, a password and the company's INN are all set."""
+        return bool(self.didox_partner_token.get_secret_value().strip() and self.didox_password.get_secret_value()
+                    and self.didox_company_inn.strip())
 
     @property
     def billz_configured(self) -> bool:

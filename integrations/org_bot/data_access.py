@@ -22,9 +22,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from integrations.common.config import settings
 from integrations.telegram.bot import escape
 
-SYSTEMS: dict[str, str] = {"sap": "SAP", "1c": "1C", "billz": "Billz"}
+SYSTEMS: dict[str, str] = {"sap": "SAP", "1c": "1C", "billz": "Billz", "didox": "Didox"}   # Didox: its button shows once it is connected
 ROLES = ("buxgalteriya", "moliya")
 # Access that comes with the role itself, not the admin's toggles (2026-10-14,
 # the owner): the Garmin manager sees Garmin's SAP (the Garmin warehouses
@@ -69,7 +70,7 @@ def card_buttons(employee: dict[str, Any]) -> list[dict[str, str]]:
         return []
     have = granted(employee)
     return [{"text": f"{'✅' if s in have else '▫️'} {name}", "callback_data": f"dacc:{s}:{employee['id']}"}
-            for s, name in SYSTEMS.items()]
+            for s, name in SYSTEMS.items() if s != "didox" or s in have or settings.didox_configured]
 
 
 def person(employee: dict[str, Any]) -> str:

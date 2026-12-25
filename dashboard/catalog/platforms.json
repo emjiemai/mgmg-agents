@@ -968,9 +968,9 @@
       },
       "declared": "planned",
       "note": {
-        "uz": "Эгасининг қарори кутилмоқда",
-        "en": "Waiting for the owner's decision",
-        "ru": "Ждёт решения владельца"
+        "uz": "Код тайёр, Didox'дан партнёр токени кутилмоқда",
+        "en": "Built; waiting for Didox's partner token",
+        "ru": "Готово; ждём партнёрский токен Didox"
       },
       "direction": "none"
     },

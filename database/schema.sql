@@ -1471,6 +1471,42 @@ CREATE TABLE IF NOT EXISTS crawl_runs (
     new_items   INTEGER      NOT NULL
 );
 
+-- Didox: the company's e-invoices and acts, their headers (2026-12-25, integrations/didox/, spec 44). Read every hour, only read. One row
+-- per document and direction (owner 1 = sent by us, 0 = sent to us), so'm. Closed on /db: company figures.
+CREATE TABLE IF NOT EXISTS didox_documents (
+    company_inn     TEXT         NOT NULL,
+    owner           SMALLINT     NOT NULL CHECK (owner IN (0, 1)),
+    doc_id          TEXT         NOT NULL,
+    doctype         TEXT         NOT NULL,          -- 002 invoice, 005 act … (sql_catalog.DIDOX_TYPES)
+    factura_type    SMALLINT,                       -- 0 ordinary, 4 / 5 / 8 corrected, 1 / 6 / 9 additional
+    number          TEXT         NOT NULL DEFAULT '',
+    doc_date        DATE,
+    status          INTEGER      NOT NULL,          -- didox/sync.py STATUSES
+    partner_inn     TEXT         NOT NULL DEFAULT '',
+    partner_name    TEXT         NOT NULL DEFAULT '',
+    contract_number TEXT,
+    contract_date   DATE,
+    amount          NUMERIC,                        -- with VAT
+    vat             NUMERIC,
+    sent_on         DATE,
+    changed_at      TIMESTAMPTZ,                    -- by Didox's clock
+    raw             JSONB        NOT NULL,          -- the row as it came, without phones and bank accounts
+    seen_at         TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    PRIMARY KEY (company_inn, owner, doc_id)
+);
+CREATE INDEX IF NOT EXISTS idx_didox_documents_date ON didox_documents (doc_date);
+CREATE TABLE IF NOT EXISTS didox_state (
+    id           INTEGER      PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    read_at      TIMESTAMPTZ,                       -- the last complete reading
+    read_from    DATE,                              -- the next one asks for changes since this day
+    tried_at     TIMESTAMPTZ,
+    refused      TEXT,                              -- why the sign-in was refused: no more tries until refused_for changes
+    refused_for  TEXT,                              -- client.fingerprint() of the settings that were refused
+    error        TEXT,
+    counts       JSONB
+);
+INSERT INTO didox_state (id) VALUES (1) ON CONFLICT DO NOTHING;
+
 -- The 09:00 discrepancy report for accounting (2026-11-02, T-2026-11-0048, integrations/reconcile/): one row per
 -- day it went out — the API's 5-minute round claims the day, so it is sent once.
 CREATE TABLE IF NOT EXISTS reconcile_runs (
@@ -2139,6 +2175,26 @@ SELECT analyst.num(s.raw->>'DocEntry')::bigint AS doc_entry,
        s.captured_at AS captured_at
 FROM v_sap_gateway_latest s WHERE s.tool = 'so_open_lines';
 
+CREATE OR REPLACE VIEW analyst.didox_documents AS
+SELECT CASE d.owner WHEN 1 THEN 'sent' ELSE 'received' END AS direction,
+       d.doctype AS doctype,
+       d.number AS doc_number,
+       d.doc_date AS doc_date,
+       d.status AS status,
+       d.status IN (1, 2, 6, 60) AS is_waiting,
+       d.status IN (4, 5, 40, 50) AS is_dead,
+       d.partner_name AS partner_name,
+       analyst.name_key(d.partner_name) AS name_key,
+       d.partner_inn AS partner_inn,
+       d.contract_number AS contract_number,
+       d.amount AS amount_som,
+       d.vat AS vat_som,
+       d.factura_type AS factura_type,
+       d.sent_on AS sent_on,
+       (d.changed_at AT TIME ZONE 'Asia/Tashkent')::date AS changed_on,
+       (SELECT s.read_at FROM didox_state s) AS captured_at
+FROM didox_documents d;
+
 -- The roles query_db runs as: SELECT on these views only — no public tables, no writes (also READ ONLY per query).
 -- mgmg_analyst_sap: the SAP views (accounting with SAP access); mgmg_analyst_director: everything here. The app role
 -- may SET ROLE to them but doesn't inherit them. Never fatal: without the roles query_db is simply not offered.
@@ -2160,7 +2216,7 @@ BEGIN
                     analyst.sap_service_contracts, analyst.sap_warehouses, analyst.sap_sales_people, analyst.ar_open,
                     analyst.sales_month, analyst.sap_stock_history, analyst.sap_stock_moves, analyst.sap_so_open_lines
         TO mgmg_analyst_sap, mgmg_analyst_director;
-    GRANT SELECT ON analyst.bot_tasks, analyst.bot_daily_reports TO mgmg_analyst_director;
+    GRANT SELECT ON analyst.bot_tasks, analyst.bot_daily_reports, analyst.didox_documents TO mgmg_analyst_director;
 EXCEPTION WHEN OTHERS THEN
     RAISE NOTICE 'analyst roles not set up: %', SQLERRM;
 END $$;

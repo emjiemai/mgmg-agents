@@ -2,7 +2,7 @@
 
 «Ҳар куни соат 9:00 да SAP, 1C ва Billz маълумотларини солиштириб, барча фарқлар, хатолар ва номутаносибликлар
 бўйича ҳисоботни Зайнабхонга юборинг» — and the owner: she gets the wrong data too, not only the differences;
-AmoCRM and Didox come later. Pure logic here (tested offline); ``run.py`` reads the systems and sends.
+Didox came on 25.12 (``integrations/didox/compare.py``), AmoCRM comes later. Pure logic here (tested offline); ``run.py`` reads the systems and sends.
 
   * **documents** (``match_docs``): sales (SAP A/R invoices ↔ 1C «Реализация»), money in (SAP incoming payments ↔
     1C bank receipts), money out (SAP outgoing payments ↔ 1C bank / cash payments) — paired by counterparty (ИНН,
@@ -288,6 +288,7 @@ class Report:
     suppliers: Any = None            # payables.Comparison, or None when 1C / SAP couldn't be read
     shop: list[ShopDay] = field(default_factory=list)
     problems: list[Problem] = field(default_factory=list)
+    didox: Any = None                # didox/compare.Part, or None: not connected, or not read lately
     missing: list[str] = field(default_factory=list)   # sources that couldn't be read
 
     def counts(self) -> dict[str, int]:
@@ -299,5 +300,5 @@ class Report:
             "sales": sum(p.problem for p in self.sales), "money_in": sum(p.problem for p in self.money_in),
             "money_out": sum(p.problem for p in self.money_out),
             "customers": sum(p.status != "match" for p in self.customers), "suppliers": sup,
-            "shop": sum(d.problem for d in self.shop), "problems": len(self.problems),
+            "shop": sum(d.problem for d in self.shop), "problems": len(self.problems), **(self.didox.counts() if self.didox else {}),
         }

@@ -209,6 +209,17 @@ TOOLS: list[dict] = [
         "Use it for 'кредиторлик', 'етказиб берувчиларга қарз', '1C ва SAP солиштир'. Reads 1C live (slow, ~20 s).",
         {"excel": {"type": "boolean", "description": "true when the Director wants the file / Excel / table / "
                    "full comparison — the bot then sends him the .xlsx workbook with every supplier"}}),
+    _fn("didox_documents", "Didox: electronic documents exchanged with customers and suppliers — e-invoices (ЭСФ, счёт-фактура), acts, "
+        "powers of attorney, contracts — from 01.01.2026, read every hour. Who hasn't signed, what WE must sign, what was rejected, "
+        "how much was invoiced to or by whom. So'm, with VAT. It is the tax side of the sales and purchases SAP and 1C also hold: "
+        "never add it to them.",
+        {"direction": {"type": "string", "enum": ["sent", "received"], "description": "sent = ours to customers, received = suppliers' to us; default both"},
+         "kind": {"type": "string", "enum": ["invoices", "acts", "all"], "description": "default all"},
+         "state": {"type": "string", "enum": ["we_must_sign", "partner_must_sign", "signed", "rejected"],
+                   "description": "rejected also covers deleted, invalid and annulled; default: every state"},
+         "partner": {"type": "string", "description": "part of the customer's / supplier's name, or their ИНН, optional"},
+         "date_from": _DATE, "date_to": _DATE,
+         "limit": {"type": "integer", "description": "documents to list (default 40, max 200); totals always cover every match"}}),
     _fn("garmin_sap", "Garmin's part of SAP only — the Garmin warehouses (codes starting G.A. and the shop's): "
         "sales = invoices and credit notes with a line in them; sales_lines = those lines; inventory = stock by item; "
         "stock_value = stock value per warehouse; stock_items = every item in stock per warehouse. Sums worked out like sap_records.",
@@ -280,6 +291,7 @@ TOOL_SYSTEMS: dict[str, set[str] | None] = {
     "onec_turnovers": {"1c"},
     "billz_sales": {"billz"},
     "supplier_debt_compare": {"sap", "1c"},
+    "didox_documents": {"didox"},
     "garmin_sap": {"sap_garmin"},
     "garmin_data": {"garmin"},
     "billz_sap_check": {"billz", "sap"},
@@ -300,7 +312,8 @@ def tools_for(scope: set[str] | None, sql: bool = False) -> list[dict]:
 
     ``sql``: query_db is offered (the setting is on and the database has the analyst views and roles).
     """
-    tools = [t for t in TOOLS if sql or t["function"]["name"] != "query_db"]
+    tools = [t for t in TOOLS if (sql or t["function"]["name"] != "query_db")
+             and (settings.didox_configured or t["function"]["name"] != "didox_documents")]
     if scope is None:
         return tools
     return [t for t in tools if (need := TOOL_SYSTEMS.get(t["function"]["name"])) is not None and need <= scope]
@@ -311,6 +324,16 @@ You are the analyst behind "OPS Manager Bot". The Operations Director of \
 MGMG asks you a question about the company; you find the answer in the \
 company's systems with your tools and reply.
 """
+
+
+def didox_how(connected: bool) -> str:
+    """The rule about Didox (2026-12-25): it depends on whether it is connected yet."""
+    if connected:
+        return ("- E-invoices (ЭСФ, счёт-фактура), acts, «ким имзоламаган», «нима имзолашимиз керак»: didox_documents. A sale's money is\n"
+                "  still SAP's / 1C's; Didox says whether its invoice was sent and signed. Never add Didox to SAP or 1C.")
+    return ("- Didox (e-invoices) is not connected: only if asked about Didox, say so and\n"
+            "  give what SAP / 1C show instead.")
+
 
 ANALYST_SYSTEM_PROMPT = f"""\
 {_DIRECTOR_ROLE}
@@ -334,8 +357,7 @@ if asked to change data, say plainly that you can only look things up.
 - Sales PER PERSON («ким энг кўп сотди», «сотувчилар бўйича»): shop sellers are in Billz (billz_sales) and B2B /
   SAP sales people in SAP (query_db: sap_sales_docs slp_name, SUM(signed_total_som)) — look in BOTH and give both,
   each under its own label (2026-11-11: an answer listed only the shop sellers).
-- Didox (e-invoices) is not connected: only if asked about Didox, say so and
-  give what SAP / 1C show instead.
+{didox_how(settings.didox_configured)}
 - No date given: use a sensible period and state it ("бу ой", "охирги 30
   кун") — never ask for a period.
 - If you don't understand the question, or it can mean two clearly
@@ -431,7 +453,7 @@ Director", read "the person asking you".
 
 # THIS PERSON'S ACCESS
 Only the tools you were given exist for them. Asked about another system
-(SAP, 1C or Billz not listed above): say plainly that it isn't in their
+(SAP, 1C, Billz or Didox not listed above): say plainly that it isn't in their
 access, and that the admin can open it only with the Director's approval.
 Asked about other employees (attendance, lateness, reports, tasks, KPI,
 salaries) or the Director's records: say plainly that these are the
@@ -576,8 +598,57 @@ async def data_sources(_args: dict[str, Any]) -> str:
     lines.append(f"1C (accounting, OData read-only): {'connected' if settings.onec_configured else 'NOT connected'}")
     lines.append(f"BILLZ (shop tills): {'connected' if settings.billz_configured else 'NOT connected'}")
     lines.append(f"Verifix (attendance): {'connected' if settings.verifix_configured else 'NOT connected'}")
-    lines.append("Didox (e-invoices): NOT connected — no data from it at all.")
+    if settings.didox_configured:
+        from integrations.didox import sync as didox
+
+        st = await didox.state()
+        read = f"last complete reading {to_local(st['read_at']):%Y-%m-%d %H:%M}" if st.get("read_at") else "not read yet: no data from it"
+        lines.append(f"Didox (e-invoices and acts, read every hour): connected, {read}")
+    else:
+        lines.append("Didox (e-invoices): NOT connected — no data from it at all.")
     lines.append("The bot's own records (tasks, daily reports, KPI, leads, complaints, permissions): always available.")
+    return "\n".join(lines)
+
+
+async def didox_documents(args: dict[str, Any]) -> str:
+    """Didox's documents from our own copy (didox/sync.py): totals by state, then the list, the oldest unsigned first."""
+    from integrations.didox import sync as didox
+    from integrations.org_bot.sql_catalog import DIDOX_TYPES
+
+    st = await didox.state()
+    if not st.get("read_at"):
+        return "Didox isn't read yet (not connected, or its first reading isn't done). Say so; it doesn't mean there are no documents."
+    states = {"we_must_sign": (2,), "partner_must_sign": (1, 6, 60), "signed": (3, 8), "rejected": didox.DEAD}
+    kinds = {"invoices": didox.INVOICES, "acts": ("005", "054")}
+    partner = str(args.get("partner") or "").strip()[:80]
+    limit = _limit(args.get("limit"), 40, 200)
+    rows = await fetch_read_only(
+        """SELECT owner, doctype, number, doc_date, status, partner_name, partner_inn, amount, vat, sent_on FROM didox_documents
+           WHERE (%(owner)s::int IS NULL OR owner = %(owner)s::int) AND (%(kinds)s::text[] IS NULL OR doctype = ANY(%(kinds)s::text[]))
+             AND (%(states)s::int[] IS NULL OR status = ANY(%(states)s::int[]))
+             AND (%(partner)s = '' OR partner_name ILIKE %(like)s OR partner_inn = %(partner)s)
+             AND (%(a)s::date IS NULL OR doc_date >= %(a)s::date) AND (%(b)s::date IS NULL OR doc_date <= %(b)s::date)
+           ORDER BY status IN (1, 2, 6, 60) DESC, CASE WHEN status IN (1, 2, 6, 60) THEN doc_date END, doc_date DESC""",
+        {"owner": {"sent": 1, "received": 0}.get(args.get("direction")), "kinds": list(kinds[args["kind"]]) if args.get("kind") in kinds else None,
+         "states": list(states[args["state"]]) if args.get("state") in states else None, "partner": partner, "like": f"%{partner}%",
+         "a": parse_day(args.get("date_from")), "b": parse_day(args.get("date_to"))})
+    lines = [f"Didox, last complete reading {to_local(st['read_at']):%Y-%m-%d %H:%M}" + ("" if didox.fresh(st) else " (OLD: say so)")
+             + f". Documents matching: {len(rows)}. So'm, with VAT."]
+    if not rows:
+        return lines[0] + " Nothing matches (documents are kept from 2026-01-01; drafts aren't)."
+    names = {**{s: k for k, group in states.items() for s in group}, 40: "rejected (invalid)", 50: "annulled by the tax office"}
+    totals: dict[tuple[str, str, str], list[float]] = {}
+    for r in rows:
+        key = ("sent" if r["owner"] else "received", DIDOX_TYPES.get(r["doctype"], r["doctype"]), names.get(r["status"], f"status {r['status']}"))
+        have = totals.setdefault(key, [0, 0.0])
+        have[0] += 1
+        have[1] += float(r["amount"] or 0)
+    lines += [f"  {way}, {kind}, {state}: {int(n)} documents, {_amount(total)}" for (way, kind, state), (n, total) in sorted(totals.items())]
+    lines.append("Documents (unsigned first, the oldest first):")
+    lines += [f"  {r['doc_date']} {'sent' if r['owner'] else 'received'} {DIDOX_TYPES.get(r['doctype'], r['doctype'])} №{r['number'].lstrip('№ ')} | "
+              f"{r['partner_name']} (ИНН {r['partner_inn']}) | {_amount(float(r['amount'] or 0))} | {names.get(r['status'], r['status'])}" for r in rows[:limit]]
+    if len(rows) > limit:
+        lines.append(f"[{len(rows) - limit} more not listed; the totals above cover all]")
     return "\n".join(lines)
 
 
@@ -1416,6 +1487,7 @@ HANDLERS: dict[str, Callable[[dict[str, Any]], Awaitable[str]]] = {
     "billz_sales": billz_sales,
     "attendance": attendance,
     "supplier_debt_compare": supplier_debt_compare,
+    "didox_documents": didox_documents,
     "garmin_sap": garmin_sap,
     "garmin_data": garmin_data,
     "billz_sap_check": billz_sap_check,

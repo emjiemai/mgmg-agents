@@ -39,4 +39,7 @@ and red, filters on. Amounts in so'm (SAP system currency; 1C at the document's 
 First live run (02.11, counts only): sales 28 to look at, money in 39, money out 37, customers 38, suppliers 66, the
 shop 7 days (1C has almost no retail reports), wrong data 70.
 
-**Next:** AmoCRM and Didox when connected (the owner, 02.11). Logs: counts only; IT never gets the figures.
+**Didox (25.12, spec 44):** built; once its settings are in Render the message and the workbook get three more parts: «Didox сотув» (our e-invoices ↔
+1C sales), «Didox харид» (suppliers' ↔ 1C purchases), «Didox имзо» (what waits for a signature). Until then nothing here changes.
+
+**Next:** AmoCRM when connected (the owner, 02.11). Logs: counts only; IT never gets the figures.

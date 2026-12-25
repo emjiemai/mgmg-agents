@@ -55,6 +55,7 @@ SOURCES: tuple[tuple[str, str, int], ...] = (
     ("1c", "system:1c", 26 * 60),
     ("billz", "system:billz", 26 * 60),
     ("verifix", "system:verifix", 26 * 60),
+    ("didox", "system:didox", 26 * 60),   # only once it is connected
     ("openrouter", "system:openrouter", 26 * 60),
     ("telegram", "system:telegram", 26 * 60),
     ("google_sheets", "system:google_sheets", 26 * 60),
@@ -384,6 +385,8 @@ class _Builder:
         out = []
         for source_id, where, stale in SOURCES:
             kind, _, name = where.partition(":")
+            if source_id == "didox" and not settings.didox_configured:
+                continue
             row = (systems if kind == "system" else by_agent if kind == "agent" else tables).get(
                 name if kind != "table" else source_id, {}) or {}
             entry = {

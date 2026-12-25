@@ -159,6 +159,13 @@ async def _report_close_loop() -> None:
             await duty_review.tick(now_local())
         except Exception as exc:  # noqa: BLE001 — the next round tries again
             log.error("Plan facts / weekly review failed: {}", type(exc).__name__)
+        try:  # hourly 07–22: Didox's e-invoices and acts → didox_documents (didox/sync.py, 2026-12-25) — once it is connected
+            from integrations.common.timeutil import now_local
+            from integrations.didox import sync as didox
+
+            await didox.tick(now_local())
+        except Exception as exc:  # noqa: BLE001 — read again in an hour
+            log.error("Didox reading failed: {}", type(exc).__name__)
         try:  # 09:00: SAP ↔ 1C ↔ Billz discrepancy report to accounting (reconcile/run.py, 02.11), once a day
             from integrations.common.timeutil import now_local
             from integrations.reconcile import run as reconcile

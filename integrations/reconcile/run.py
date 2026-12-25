@@ -6,7 +6,9 @@
   * **What:** one short message (counts per section) and an Excel workbook in the person's language (Uzbek or
     Russian, ``employees.lang``): summary, sales, money in, money out, customers' debt, suppliers' debt, the shop
     day by day, wrong data. The last 30 days (or since SAP's pushed data begins), up to yesterday.
-  * Reads only: SAP's pushed data, 1C over OData (GET), Billz. A source that can't be read is named in the
+  * **Didox** (2026-12-25, ``didox/compare.py``): once it is connected, three more sections and sheets — our e-invoices ↔ 1C sales,
+    suppliers' e-invoices ↔ 1C purchases, documents waiting for a signature. Not connected: the report is as before.
+  * Reads only: SAP's pushed data, 1C over OData (GET), Billz, our copy of Didox's list. A source that can't be read is named in the
     message and its sections stay empty — never a guessed zero. Logs keep counts only.
 """
 
@@ -22,6 +24,8 @@ from integrations.common.config import settings
 from integrations.common.db import fetch_all, fetch_one, log_action
 from integrations.common.logging_setup import setup_logging
 from integrations.common.timeutil import now_local, today_local
+from integrations.didox import compare as didox
+from integrations.didox import sync as didox_sync
 from integrations.onec import payables
 from integrations.onec.payables import digits, num
 from integrations.reconcile import core
@@ -120,17 +124,19 @@ async def read_onec(start: date, end: date) -> dict[str, Any]:
         rows = (await client.get(f"AccountingRegister_Хозрасчетный/Balance(Period=datetime'{moment}')")).get("value", [])
         parties = (await client.get("Catalog_Контрагенты", {"$select": "Ref_Key,Description,ИНН,IsFolder,DeletionMark"})).get("value", [])
         docs: dict[str, list[dict[str, Any]]] = {}
-        for name in (*DOC_SETS, RETAIL_SET):
+        unread: list[str] = []
+        for name in (*DOC_SETS, RETAIL_SET, *([didox.PURCHASES] if settings.didox_configured else [])):
             try:
                 got = (await client.get(name, {"$filter": f"Date ge datetime'{since}' and Date lt datetime'{until}'"})).get("value", [])
             except Exception as exc:  # noqa: BLE001 — a document type this base doesn't have: that part stays empty
                 log.warning("1C {} not read: {}", name, type(exc).__name__)
                 got = []
+                unread.append(name)
             docs[name] = [{k: v for k, v in d.items() if not isinstance(v, list)} for d in got]  # no tabular parts
         currencies = (await client.get("Catalog_Валюты", {"$select": "Ref_Key,Code,Description"})).get("value", [])
         contracts = (await client.get("Catalog_ДоговорыКонтрагентов", {"$select": "Ref_Key,Description"})).get("value", [])
     return {"as_of": moment, "chart": chart, "rows": rows, "parties": parties, "docs": docs,
-            "currencies": currencies, "contracts": contracts}
+            "currencies": currencies, "contracts": contracts, "unread": unread}
 
 
 def onec_amount(d: dict[str, Any], som_keys: set[str]) -> float:
@@ -263,6 +269,12 @@ async def build(run_id: uuid.UUID, today: date | None = None) -> core.Report:
     if billz is None:
         report.missing.append("Billz")
     report.shop = core.shop_days(days, billz, s_shop, retail_1c)
+    if settings.didox_configured:
+        if didox_sync.fresh(await didox_sync.state()):
+            report.didox = didox.build(await didox.rows(start), onec, start, end)
+            report.missing += [f"1C «{name.split('_', 1)[1]}»" for name in (didox.SALES, didox.PURCHASES) if onec and name in onec["unread"]]
+        else:
+            report.missing.append("Didox")
     return report
 
 
@@ -339,11 +351,15 @@ def message(report: core.Report) -> str:
     """The chat message (Uzbek — fixed bot text): counts per section; the details are in the file."""
     c = report.counts()
     names = TEXT["uz"]["sections"]
-    lines = [f"🔎 <b>SAP ↔ 1C ↔ Billz солиштириш</b> · {report.day:%d.%m}",
+    lines = [f"🔎 <b>{'Didox ↔ ' if report.didox else ''}SAP ↔ 1C ↔ Billz солиштириш</b> · {report.day:%d.%m}",
              f"Давр: {report.start:%d.%m}–{report.end:%d.%m}", ""]
     for key in SECTIONS:
         n = c[key]
         lines.append(f"{'⚠️' if n else '✅'} {names[key][0]}: {n if n else 'мос'}")
+    if report.didox:
+        for key in didox.SECTIONS:
+            ours = f" ({didox.TEXT['uz']['of_them']} {sum(w.ours for w in report.didox.waiting)})" if key == "didox_waiting" and c[key] else ""
+            lines.append(f"{'⚠️' if c[key] else '✅'} {didox.TEXT['uz']['sections'][key][0]}: {c[key] or ('йўқ' if key == 'didox_waiting' else 'мос')}{ours}")
     if report.missing:
         lines += ["", "❗ Ўқилмади: " + ", ".join(report.missing) + " — бу бўлимлар бўш."]
     lines += ["", "<i>Ҳар бир фарқ ва хато — Excel файлда.</i>"]
@@ -390,7 +406,8 @@ def workbook_bytes(report: core.Report, lang: str = "uz") -> bytes:
     if report.missing:
         s0.append([f"{t['unread']}: " + ", ".join(report.missing)])
     s0.append([])
-    table(s0, t["summary_head"], [([t["sections"][k][0], c[k], t["sections"][k][1]], c[k] > 0) for k in SECTIONS], [32, 18, 70])
+    sections = {**t["sections"], **(didox.TEXT.get(lang, didox.TEXT["uz"])["sections"] if report.didox else {})}
+    table(s0, t["summary_head"], [([name, c[k], what], c[k] > 0) for k, (name, what) in sections.items()], [32, 18, 70])
     s0.append([])
     s0.append([t["note"]])
 
@@ -434,6 +451,13 @@ def workbook_bytes(report: core.Report, lang: str = "uz") -> bytes:
             row[0].number_format = "DD.MM.YYYY"
     pt = PROBLEM_TEXT.get(lang, PROBLEM_TEXT["uz"])
     table(sheets[7], t["prob_head"], [([p.system, pt[p.kind], p.what, p.detail], True) for p in report.problems], [8, 34, 60, 30])
+    for name, head, rows, widths in didox.sheet_rows(report.didox, lang, report.day) if report.didox else ():
+        ws = wb.create_sheet(name)
+        table(ws, head, rows, widths)
+        for row in ws.iter_rows(min_row=2):
+            for cell in row:
+                if isinstance(cell.value, date):
+                    cell.number_format = "DD.MM.YYYY"
     out = io.BytesIO()
     from integrations.common.excel import as_text
 

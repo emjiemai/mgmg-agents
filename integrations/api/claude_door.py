@@ -86,6 +86,8 @@ ABOUT = {
     "conversation_turns": "questions asked to the analyst in Telegram and its answers",
     "crawl_items": "news and channel posts the lead search reads", "daily_briefs": "the Director's 08:00 briefs",
     "daily_reports": "employees' daily reports: status, text, when sent", "days_off": "holidays",
+    "didox_documents": "e-invoices and acts exchanged through Didox (owner 1 = sent by us, 0 = received); analyst.didox_documents reads easier",
+    "didox_state": "when Didox was last read; read_at empty = not connected yet",
     "duties": "the register of duties per person", "duty_tasks": "duties by day or week: done or not, plan and fact",
     "employees": "people of the bot: name, role, whether active", "excused_days": "days excused by a manager",
     "explanations": "why somebody was absent or sent no report", "garmin_competitor_offers": "other sellers' Garmin prices",
@@ -101,11 +103,12 @@ ABOUT = {
     "task_events": "history of every task", "tasks": "tasks given by the Director: text, who, deadline, status, proof",
 }
 _LIVE = ("data_sources", "sap_receivables", "sap_records", "onec_balances", "onec_turnovers", "billz_sales", "attendance",
-         "supplier_debt_compare", "billz_sap_check", "old_stock", "garmin_stock_list", "garmin_sap", "garmin_data", "employee_report",
+         "supplier_debt_compare", "didox_documents", "billz_sap_check", "old_stock", "garmin_stock_list", "garmin_sap", "garmin_data", "employee_report",
          "company_data")
 _TITLES = {"data_sources": "Манбалар ҳолати", "sap_receivables": "Мижозлар қарзи (SAP)", "sap_records": "SAP ёзувлари",
            "onec_balances": "1C қолдиқлари", "onec_turnovers": "1C айланмаси", "billz_sales": "BILLZ савдоси", "attendance": "Давомат (Verifix)",
-           "supplier_debt_compare": "Етказиб берувчилар қарзи: 1C ва SAP", "billz_sap_check": "BILLZ чеклари SAP'да", "old_stock": "Эски товарлар",
+           "supplier_debt_compare": "Етказиб берувчилар қарзи: 1C ва SAP", "billz_sap_check": "BILLZ чеклари SAP'да",
+           "didox_documents": "Didox ҳужжатлари (ЭСФ, актлар)", "old_stock": "Эски товарлар",
            "garmin_stock_list": "Garmin қолдиғи", "garmin_sap": "Garmin (SAP)", "garmin_data": "Garmin маълумотлари",
            "employee_report": "Ходим ҳисоботи", "company_data": "Компания маълумотлари"}
 _DESCRIPTIONS = {  # these three offer files in Telegram; there are none here

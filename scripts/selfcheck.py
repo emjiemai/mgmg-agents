@@ -2564,8 +2564,8 @@ def test_analyst_sql_1109() -> None:
     check_true("every SAP view is granted to the SAP role, the Director's views only to the Director",
                all(f"analyst.{v}" in "analyst.sap_sales_docs" + sap_grant
                    for v, (who, _, _) in sql_catalog.CATALOG.items() if who == "sap")
-               and "bot_" not in sap_grant
-               and "GRANT SELECT ON analyst.bot_tasks, analyst.bot_daily_reports TO mgmg_analyst_director" in grants)
+               and "bot_" not in sap_grant and "didox" not in sap_grant
+               and "GRANT SELECT ON analyst.bot_tasks, analyst.bot_daily_reports, analyst.didox_documents TO mgmg_analyst_director" in grants)
     check_true("the roles block can't stop the start-up (exception → notice)",
                "RAISE NOTICE 'analyst roles not set up" in schema and "WITH INHERIT FALSE, SET TRUE" in schema)
     latest = schema.split("CREATE OR REPLACE VIEW v_sap_gateway_latest AS", 1)[1].split(";", 1)[0]
@@ -6658,7 +6658,7 @@ def test_command_menus() -> None:
                    all(re.fullmatch(r"[a-z0-9_]{1,32}", c) and 0 < len(d) <= 256 and re.search("[а-яўқғҳ]", d.lower())
                        for c, d in items) and len({c for c, _ in items}) == len(items))
     admin_handles = {*admin.EMPLOYEE_LIST_COMMANDS, *admin.ASK_NAMES_COMMANDS, *admin.DATA_QUALITY_COMMANDS,
-                     admin.QR_COMMAND, admin.VERIFIX_COMMAND, admin.BILLZ_COMMAND, *admin.ONEC_COMMANDS, *admin.DB_REVIEW_COMMANDS,
+                     admin.QR_COMMAND, admin.VERIFIX_COMMAND, admin.BILLZ_COMMAND, *admin.ONEC_COMMANDS, *admin.DIDOX_COMMANDS, *admin.DB_REVIEW_COMMANDS,
                      *admin.DAY_OFF_COMMANDS, *admin.FLEXIBLE_COMMANDS, *admin.TECH_REPORT_COMMANDS, admin.ANNOUNCE_COMMAND,
                      *admin.LEADS_COMMANDS, *admin.DUTIES_COMMANDS, *admin.AI_CHECK_COMMANDS}
     ops_handles = {*report_tools.REPORT_COMMANDS, *kpi_flow.KPI_COMMANDS, *kpi_flow.RESULT_COMMANDS,
@@ -9898,8 +9898,8 @@ def test_data_access() -> None:
                and "supplier_debt_compare" not in names({"sap"}))
     check_true("never attendance or the bot's own records for an employee — whatever is given",
                not {"attendance", "company_data"} & set(names({"sap", "1c", "billz"})))
-    check("the Director keeps every tool (query_db once the database is ready, 09.11)",
-          (len(analyst.tools_for(None)), len(analyst.tools_for(None, sql=True))), (len(analyst.TOOLS) - 1, len(analyst.TOOLS)))
+    check("the Director keeps every tool (query_db once the database is ready, 09.11; Didox's once it is connected, 25.12)",
+          (len(analyst.tools_for(None)), len(analyst.tools_for(None, sql=True))), (len(analyst.TOOLS) - 2, len(analyst.TOOLS) - 1))
     check_true("every tool says which systems it reads", set(analyst.TOOL_SYSTEMS) == analyst.TOOL_NAMES)
     refused = asyncio.run(analyst.run_tool("attendance", {}, allowed={"billz_sales"}))
     check_true("a tool outside the grant is refused in code, whatever the model asks", "not in this person's access" in refused)
@@ -19313,6 +19313,214 @@ def test_boss_claude_1224() -> None:
     check("the log lines name the tool and the error's kind only", [x for x in re.findall(r"log\.\w+\((.+)\)", src) if re.search(r"\b(sql|args|text|rows|exc)\b(?!\))", x)], [])
 
 
+def test_didox_1225() -> None:
+    """25.12.2026: Didox (e-invoices, acts) read every hour into our own table; read only, a refused sign-in never repeated (spec 44)."""
+    print("Didox: read-only, into the 09:00 report and the analyst (25.12.2026)")
+    import asyncio
+    import contextlib
+    import io
+    import json
+    import re
+    import uuid
+    from pathlib import Path
+    from unittest.mock import patch
+
+    import httpx
+    from openpyxl import load_workbook
+    from pydantic import SecretStr
+
+    from integrations.api import db_viewer, hub_feed
+    from integrations.common.config import settings
+    from integrations.didox import client as api
+    from integrations.didox import compare, sync
+    from integrations.org_bot import admin, analyst, data_access, knowledge, tech_report
+    from integrations.reconcile import core
+    from integrations.reconcile import run as rec
+
+    root, run = Path(__file__).resolve().parent.parent, uuid.uuid4()
+    person, d = "30101901234567", date(2026, 12, 20)
+    server: dict = {"calls": [], "docs": [], "mode": "", "tin": settings.didox_company_inn, "token": "u-1"}
+
+    def doc(owner, doc_id, status, **more):
+        return {"owner": owner, "doc_id": doc_id, "doctype": "002", "name": "101", "doc_date": "2026-12-20", "doc_status": status, "partnerCompany": "Hilton",
+                "partnerTin": "301234567", "partnerPhone": "998901112233", "sellerAccount": "20208", "total_delivery_sum_with_vat": "1120.00", "total_delivery_sum": "1000",
+                "total_vat_sum": "120", "factura_type": 0, "updated_unix": 1766200000, "signed": "2026-12-20 10:00:00", **more}
+
+    def answer(r):
+        path = r.url.path
+        server["calls"].append((r.method, path))
+        if r.method == "POST":
+            if server["mode"].isdigit():
+                return httpx.Response(int(server["mode"]), json={"message": "Incorrect login"})
+            if server["mode"] == "unknown":
+                return httpx.Response(422, json={"message": "User not registered"})
+            if "/company/" in path:
+                return httpx.Response(403 if server["mode"] == "company" else 200, json={"token": server["token"]})
+            return httpx.Response(200, json={"token": "person"})
+        if r.headers.get("user-key") != server["token"]:
+            return httpx.Response(401, json={})
+        if path == "/v1/profile":
+            return httpx.Response(200, json={"tin": server["tin"]})
+        q = dict(r.url.params)
+        rows = [x for x in server["docs"] if x["owner"] == int(q["owner"])]
+        n, size = int(q["page"]), int(q["limit"])
+        return httpx.Response(200, json={"data": rows[(n - 1) * size:n * size], "total": len(rows)})
+
+    net, state, saved, told = httpx.MockTransport(answer), {}, [], []
+
+    @contextlib.asynccontextmanager
+    async def quiet(**kw):
+        yield
+    kept: dict = {}
+
+    class Cur:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return None
+        async def executemany(self, sql, rows): saved.extend(rows)
+        async def execute(self, sql, params=None): kept.update(params or {})
+
+    class Conn(Cur):
+        def cursor(self): return Cur()
+
+    async def get_state(): return dict(state)
+    async def execute(sql, params=None):
+        if "refused = %s" in sql:
+            state.update(refused=params[0], refused_for=params[1])
+    async def nothing(*a, **k): return None
+    async def tell(text, run_id): told.append(text)
+
+    configured = [patch.object(settings, "didox_partner_token", SecretStr("partner-secret")), patch.object(settings, "didox_login", person),
+                  patch.object(settings, "didox_password", SecretStr("pass-secret"))]
+    fakes = [patch.object(api, "audited", quiet), patch.object(sync, "state", get_state), patch.object(sync, "execute", execute), patch.object(sync, "log_action", nothing),
+             patch.object(sync, "connection", Conn), patch.object(admin, "tell_admin", tell)]
+
+    check("without the token nothing happens", (settings.didox_configured, asyncio.run(sync.read_now(run, transport=net)), server["calls"]), (False, "off", []))
+    for p in configured + fakes:
+        p.start()
+    try:
+        # ---- the client: three addresses to read, one thing to post
+        async def refused_paths():
+            out = []
+            async with api.DidoxClient(transport=net) as c:
+                for path in ("/v1/documents/1", "/v1/documents/002/create", "/v1/documents/1/sign", "/v1/documents/1/delete", "/v2/documents/"):
+                    for call in (c.get(path), c._post(path, {})):
+                        try:
+                            await call
+                            out.append(path)
+                        except api.DidoxError:
+                            pass
+            return out, server["calls"]
+        check("nothing else can be read or posted: no create, sign, reject or delete", asyncio.run(refused_paths()), ([], []))
+        source = "".join((root / "integrations" / "didox" / f).read_text(encoding="utf-8") for f in ("client.py", "sync.py", "compare.py"))
+        check("...one POST in the package, no other writing verb", (len(re.findall(r"_http\.post\(", source)), re.findall(r"\.(?:put|patch|delete|request)\(|\"(?:PUT|PATCH|DELETE)\"", source)), (1, []))
+
+        async def address(url):
+            with patch.object(settings, "didox_url", url):
+                try:
+                    async with api.DidoxClient(transport=net):
+                        return True
+                except api.DidoxError:
+                    return False
+        check("the password goes to Didox only", [asyncio.run(address(u)) for u in ("https://api-partners.didox.uz", "https://testapi3.didox.uz/", "http://api-partners.didox.uz", "https://didox.evil.uz",
+                                                                                    "https://api-partners.didox.uz.evil.uz", "https://api-partners.didox.uz@evil.uz", "")], [True, True] + [False] * 5)
+
+        # ---- reading
+        server["docs"] = [doc(1, f"s{i}", 3) for i in range(150)] + [doc(0, "r1", 2, name="№ 0077")]
+        check("one reading", asyncio.run(sync.read_now(run, transport=net)), "ok")
+        check("signed in once, as the person and into the company; then the pages of both directions", server["calls"],
+              [("POST", f"/v1/auth/{person}/password/ru"), ("POST", f"/v1/auth/company/{settings.didox_company_inn}/login/ru"), ("GET", "/v1/profile")] + [("GET", "/v2/documents")] * 3)
+        row = saved[0]
+        check("a row", (len(saved), row["amount"], row["vat"], row["doc_date"], row["status"], row["partner_inn"], row["factura_type"]), (151, 1120.0, 120.0, d, 3, "301234567", 0))
+        check_true("no phone, no bank account kept", "998901112233" not in row["raw"] and "sellerAccount" not in row["raw"])
+        check("the next one asks for the last days' changes", (kept["whole"], kept["next"]), (True, sync.today_local() - timedelta(days=sync.OVERLAP_DAYS)))
+        check_true("rejected and deleted documents are asked for by name, drafts never", {4, 5, 40, 50} <= set(sync.STATUSES) and not {0, 55} & set(sync.STATUSES))
+        server["token"], server["calls"][:] = "u-2", []
+        check("a token that ended early: one new sign-in", (asyncio.run(sync.read_now(run, transport=net)), [c[0] for c in server["calls"]].count("POST")), ("ok", 2))
+        check("junk in a row is left out, not guessed", (sync.row({"doc_id": "x", "doc_status": "?"}, 1), sync.row({"doc_status": 1}, 1), sync.row({"doc_id": "x", "doc_status": 1}, 1)["amount"]), (None, None, None))
+
+        # ---- a refused sign-in: one try, then silence until something changes
+        for mode, why in (("422", "password"), ("unknown", "unknown"), ("423", "blocked"), ("429", "many"), ("401", "partner"), ("company", "company")):
+            server["mode"], server["calls"][:], told[:] = mode, [], []
+            state.clear()
+            api.forget_token()
+            got = [asyncio.run(sync.read_now(run, transport=net)) for _ in range(3)]
+            posts = [c[0] for c in server["calls"]].count("POST")
+            check(f"refused ({why}): once, the admin told once", (got, posts, len(told), state["refused"]), (["refused", "held", "held"], 2 if why == "company" else 1, 1, why))
+            check_true("...without a secret or a tax number", not any(x in told[0] for x in ("secret", person)) and sync.REFUSED[why] in told[0])
+        check("...not by the clock either", asyncio.run(sync.tick(datetime(2026, 12, 25, 10, 0))), None)
+        server["mode"] = ""
+        with patch.object(settings, "didox_password", SecretStr("another-secret")):
+            check("a changed password is tried by itself", asyncio.run(sync.read_now(run, transport=net)), "ok")
+        check("🔁 tries the same one again", asyncio.run(sync.read_now(run, by_hand=True, transport=net)), "ok")
+        api.forget_token()
+        server["tin"], saved[:] = "999999999", []
+        state.clear()
+        check("another company's documents never get in", (asyncio.run(sync.read_now(run, transport=net)), saved), ("refused", []))
+        state.clear()
+        state.update(tried_at=sync.now_utc())
+        check("once an hour, by day", (asyncio.run(sync.tick(datetime(2026, 12, 25, 10, 0))), asyncio.run(sync.tick(datetime(2026, 12, 25, 3, 0)))), (None, None))
+
+        # ---- what IT sees
+        state.clear()
+        state.update(read_at=sync.now_utc(), counts={"documents": 151, "we_sign": 1, "they_sign": 0})
+        screen, keys = asyncio.run(sync.screen())
+        check_true("/didox: counts only, with 🔁", "151 та" in screen and "1120" not in screen and "Hilton" not in screen and keys["inline_keyboard"][0][0]["callback_data"] == "ddx:now"
+                   and 'action == "ddx"' in (root / "integrations/org_bot/admin.py").read_text(encoding="utf-8"))
+        check_true("/texnik reads our own state, no sign-in of its own", "151 та ҳужжат" in asyncio.run(tech_report._didox()) and "DidoxClient" not in (root / "integrations/org_bot/tech_report.py").read_text(encoding="utf-8"))
+        check("closed on /db: company figures", {"didox_documents", "didox_state"} & set(db_viewer.TECHNICAL_TABLES), set())
+
+        # ---- who may ask
+        accountant = {"id": "1", "role": "buxgalteriya", "status": "active", "data_access": ["sap", "1c"]}
+        tools = lambda scope: [t["function"]["name"] for t in analyst.tools_for(scope)]  # noqa: E731
+        check("a button of its own on /xodimlar; the tool only with it", ([b["text"] for b in data_access.card_buttons(accountant)], "didox_documents" in tools({"sap", "1c"}), "didox_documents" in tools({"didox"}),
+              "didox_documents" in tools(None)), (["✅ SAP", "✅ 1C", "▫️ Billz", "▫️ Didox"], False, True, True))
+    finally:
+        for p in reversed(configured + fakes):
+            p.stop()
+        api.forget_token()
+    check("not connected: no button, no tool, no Hub source", ([b["text"] for b in data_access.card_buttons(accountant)], "didox_documents" in tools(None)), (["✅ SAP", "✅ 1C", "▫️ Billz"], False))
+    check_true("...and the texts say so, or the opposite", "NOT connected — no data at all: Didox" in knowledge.didox_line(False) and "read every hour" in knowledge.didox_line(True)
+               and "is not connected" in analyst.didox_how(False) and "didox_documents" in analyst.didox_how(True) and "{didox" not in analyst.ANALYST_SYSTEM_PROMPT)
+    screen, _ = asyncio.run(sync.screen())
+    check_true("/didox before that: what is missing and where to get it", all(x in screen for x in ("DIDOX_PARTNER_TOKEN", "DIDOX_PASSWORD", "t.me/Didox_account", "имзоламайди")))
+    check_true("the Hub knows the source, shown once connected", ("didox", "system:didox", 26 * 60) in hub_feed.SOURCES and '  didox: "didox",' in (root / "dashboard/web/src/lib/feed.ts").read_text(encoding="utf-8"))
+    env = (root / "render.yaml").read_text(encoding="utf-8")
+    check("the settings are typed into Render by hand", [k for k in ("DIDOX_PARTNER_TOKEN", "DIDOX_LOGIN", "DIDOX_PASSWORD") if f"- key: {k}\n        sync: false" not in env], [])
+
+    # ---- Didox against 1C
+    def r(owner, number, day, amount, status=3, inn="301234567", name="Hilton", doctype="002", **more):
+        return {"owner": owner, "doctype": doctype, "factura_type": 0, "number": number, "doc_date": day, "status": status, "partner_inn": inn, "partner_name": name, "amount": amount,
+                "sent_on": day, "oneside": False, **more}
+
+    def book(field, key, number, day, amount, **more):
+        n, day_name = compare.PAPER[field]
+        return {"Контрагент_Key": key, "Posted": True, "Number": "Р-1", "Date": "2026-12-24T00:00:00", n: number, day_name: f"{day}T00:00:00", "СуммаДокумента": amount, "ВалютаДокумента_Key": "som", **more}
+    onec = {"parties": [{"Ref_Key": "h", "Description": "«Hilton» МЧЖ", "ИНН": "301234567"}, {"Ref_Key": "a", "Description": "Artel", "ИНН": "302222222"}, {"Ref_Key": "g", "Description": "Garmin", "ИНН": ""}],
+            "currencies": [{"Ref_Key": "som", "Code": "860"}, {"Ref_Key": "usd", "Code": "840"}], "unread": [],
+            "docs": {compare.SALES: [book(compare.SALES, "h", "101", "2026-12-20", 1_000_000), book(compare.SALES, "h", "102", "2026-12-19", 450_000), book(compare.SALES, "a", "103", "2026-12-18", 700_000),
+                                     book(compare.SALES, "a", "104", "2026-12-18", 5, Posted=False)],
+                     compare.PURCHASES: [book(compare.PURCHASES, "a", "77", "2026-12-22", 2_000_000), book(compare.PURCHASES, "g", "INV-1", "2026-12-20", 900, **{"ВалютаДокумента_Key": "usd", "КурсДокумента": 12000})]}}
+    didox = [r(1, "101", d, 1_000_000), r(1, "102", date(2026, 12, 19), 500_000), r(1, "103", date(2026, 12, 18), 700_000, 4, "302222222", "Artel"), r(1, "105", d, 90_000, inn="", name="", oneside=True),
+             r(1, "106", d, 80_000, 1, "303333333", "Akfa"), r(0, "№ 0077", date(2026, 12, 14), 2_000_000, inn="302222222", name="Artel"), r(0, "9", date(2026, 12, 10), 300_000, 2, "304444444", "Xizmat", "005")]
+    start, end = date(2026, 11, 25), date(2026, 12, 24)
+    part = compare.build(didox, onec, start, end)
+    check("our e-invoices ↔ 1C sales: another amount, none sent (it was rejected), not in the books, right; a private person's left out",
+          [(p.status, (p.sap or p.onec).number, p.onec.note if p.onec else "") for p in part.sales], [("amount", "102", ""), ("only_1c", "103", "rejected:103"), ("only_sap", "106", ""), ("match", "101", "")])
+    check("suppliers' ↔ 1C purchases: by the paper's own number, 8 days apart; an import has no e-invoice", [(p.status, p.sap.number, p.onec.number) for p in part.purchases], [("date", "№ 0077", "77")])
+    check("waiting for a signature: ours first", [(w.ours, w.received, w.number) for w in part.waiting], [(True, True, "9"), (False, False, "106")])
+    check("a list 1C didn't give makes no lone documents", [compare.build(didox, x, start, end).purchases for x in (None, {**onec, "unread": [compare.PURCHASES]})], [[], []])
+    report = core.Report(date(2026, 12, 25), start, end, didox=part)
+    said, plain = rec.message(report), rec.message(core.Report(date(2026, 12, 25), start, end))
+    check_true("the 09:00 message", "Didox ↔ SAP ↔ 1C ↔ Billz" in said and "Didox: сотув: 3" in said and "имзо кутмоқда: 2 (шундан бизда 1)" in said and "Didox" not in plain)
+    for lang in ("uz", "ru"):
+        wb = load_workbook(io.BytesIO(rec.workbook_bytes(report, lang)))
+        check(f"three more sheets ({lang}), and the reason in words", (wb.sheetnames[8:], len(load_workbook(io.BytesIO(rec.workbook_bytes(core.Report(date(2026, 12, 25), start, end), lang))).sheetnames),
+              compare.TEXT[lang]["rejected"] + "103" in [c.value for c in wb.worksheets[8]["K"]]), (list(compare.TEXT[lang]["sheets"]), 8, True))
+    check("both languages say the same things", [set(compare.TEXT["uz"][k]) == set(compare.TEXT["ru"][k]) for k in ("sections", "status", "types")] + [len(compare.TEXT["uz"][k]) == len(compare.TEXT["ru"][k]) for k in ("doc_head", "wait_head")], [True] * 5)
+    words = json.dumps(compare.TEXT["uz"], ensure_ascii=False) + " ".join(sync.REFUSED.values())
+    check("Uzbek Cyrillic", re.findall(r"(?<![\w{])(?!Didox|DIDOX|C\b)[A-Za-z]{3,}(?=[ «»:,.])", " ".join(re.findall(r'(?<=: ")[^"]+', words))), [])
+
+
 def main() -> int:
     """Run every check.
 
@@ -19418,6 +19626,7 @@ def main() -> int:
         test_mg_primus_1224,
         test_mg_prices_1224,
         test_boss_claude_1224,
+        test_didox_1225,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

@@ -18,12 +18,23 @@ changes.
 
 from __future__ import annotations
 
+from integrations.common.config import settings
 from integrations.org_bot.feedback import BRANCHES
 from integrations.org_bot.roles import ROUTABLE_ROLES
 
 _DEPARTMENTS = ", ".join(f"{r.label} ({r.slug})" for r in ROUTABLE_ROLES)
 _LONDRY_BRANCHES = ", ".join(BRANCHES["laundry"].values())
 _GARMIN_BRANCHES = ", ".join(BRANCHES["garmin"].values())
+
+
+def didox_line(connected: bool) -> str:
+    """The line about Didox (2026-12-25): a system of its own once it is connected, else the first of the ones that aren't."""
+    if connected:
+        return ("  - Didox — electronic documents exchanged with customers and suppliers: e-invoices (ЭСФ), acts, powers of\n"
+                "    attorney; read every hour from 01.01.2026. The bot only reads: signing is done in Didox with the E-IMZO key.\n"
+                "  - NOT connected — no data at all: ")
+    return "  - NOT connected — no data at all: Didox (e-invoices), "
+
 
 COMPANY_KNOWLEDGE = f"""\
 # THE COMPANY
@@ -89,7 +100,7 @@ the Director calls): they are never counted late or absent.
     permission requests (procedure EMJ-SOP-ADM-01, numbers like
     EMJ-2026-0004); client complaints from the QR pages (Londry or Garmin,
     by branch); customers from the Garmin AI bot.
-  - NOT connected — no data at all: Didox (e-invoices), online banking / bank
+{didox_line(settings.didox_configured)}online banking / bank
     statements. Not used by the business: an in-house CRM, amoCRM, MS Planner.
 
 # WORDS THE DIRECTOR USES

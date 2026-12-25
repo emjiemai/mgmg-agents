@@ -48,6 +48,8 @@ VERIFIX_COMMAND = "/verifix"
 BILLZ_COMMAND = "/billz"
 # "/1c" -> is 1C (Clobus, OData) readable: what's published, are balances readable (no amounts).
 ONEC_COMMANDS = ("/1c", "/1с")
+# "/didox" -> is Didox (e-invoices) connected, when it was read, how many documents (no amounts, no names), 🔁 read now.
+DIDOX_COMMANDS = ("/didox", "/дидокс")
 # "/dam" -> the next two weeks; tap a day to make it a day off (or a working day again).
 DAY_OFF_COMMANDS = ("/dam", "/damolish", "/dayoff")
 # "/grafik" -> who is on "эркин график" (never late/absent in Verifix's reports)
@@ -231,6 +233,8 @@ async def handle_admin_message(message: dict[str, Any], run_id: uuid.UUID) -> st
         return await _check_billz(run_id)
     if text in ONEC_COMMANDS:
         return await _check_onec(run_id)
+    if text in DIDOX_COMMANDS:  # e-invoices: connected or not, counts only (didox/sync.py, 2026-12-25)
+        return await _show_didox(run_id)
     if text in DB_REVIEW_COMMANDS:  # the bot's own tables checked now (db_review.py)
         from integrations.org_bot import db_review
 
@@ -615,6 +619,27 @@ async def _check_billz(run_id: uuid.UUID) -> str:
     ) as bot:
         await bot.send_message(text)
     return outcome
+
+
+async def _show_didox(run_id: uuid.UUID) -> str:
+    from integrations.didox import sync as didox
+
+    text, keyboard = await didox.screen()
+    async with TelegramBot(agent=AGENT, run_id=run_id, bot_token=settings.admin_bot_telegram_bot_token.get_secret_value(),
+                           default_chat_id=settings.admin_bot_telegram_chat_id) as bot:
+        await bot.send_message(text, reply_markup=keyboard)
+    return "didox_shown"
+
+
+async def _read_didox(callback: dict[str, Any], run_id: uuid.UUID) -> None:
+    """🔁 on /didox, in the background: the first reading of a year outlasts Telegram's wait."""
+    from integrations.didox import sync as didox
+
+    try:
+        await didox.read_now(run_id, by_hand=True)
+    except Exception as exc:  # noqa: BLE001 — the screen says what is known
+        log.error("Didox not read: {}", type(exc).__name__)
+    await _edit(callback, *await didox.screen(), run_id)
 
 
 async def _check_onec(run_id: uuid.UUID) -> str:
@@ -1855,6 +1880,15 @@ async def handle_admin_callback(callback: dict[str, Any], run_id: uuid.UUID) -> 
 
         with division.use(division.PRIMUS):
             return await (_set_mg_gate if action == "mggp" else _set_mg_stock_in)(target_id, query_id, decided_by, callback, run_id)
+
+    if action == "ddx":  # /didox: 🔁 read now — also the only way back after a refused sign-in (didox/sync.py, 2026-12-25)
+        import asyncio
+
+        await _answer(query_id, "Ўқияпман, натижа шу хабарда чиқади")
+        task = asyncio.get_running_loop().create_task(_read_didox(callback, run_id))
+        _AI_CHECK_TASKS.add(task)
+        task.add_done_callback(_AI_CHECK_TASKS.discard)
+        return "didox_reading"
 
     if action == "dsw":  # /vazifalar: the daily cards from the register ⏸ / ▶️ (duty_tasks.py, 2026-11-02)
         from integrations.org_bot import duty_tasks

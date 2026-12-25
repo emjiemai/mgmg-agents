@@ -41,6 +41,7 @@ ADMIN: list[tuple[str, str]] = [
     ("qr", "Шикоят QR карталари («/qr sharh» — Google шарҳ)"),
     ("billz", "Billz уланиши"),
     ("1c", "1C уланиши"),
+    ("didox", "Didox уланиши"),
     ("verifix", "Verifix уланиши"),
 ]
 EMPLOYEE: list[tuple[str, str]] = [

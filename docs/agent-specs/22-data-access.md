@@ -14,7 +14,8 @@ messages), `analyst.py` (`tools_for`, `employee_prompt`, `run_tool(allowed=…)`
 
 ## Giving and closing it
 
-1. Admin Bot → `/xodimlar` → the person → three toggles **SAP · 1C · Billz**
+1. Admin Bot → `/xodimlar` → the person → the toggles **SAP · 1C · Billz**
+   (and **Didox** once it is connected, spec 44)
    (✅ given, ▫️ not). They appear only for **Бухгалтерия** and **Молия**; the
    database refuses anyone else too (`role = ANY(...)` in the update).
 2. Every change: logged in `employee_changes` (old → new, by whom), the
@@ -45,6 +46,7 @@ systems**:
 | SAP | `sap_receivables`, `sap_records` (every pushed SAP kind) |
 | 1C | `onec_balances`, `onec_turnovers` |
 | Billz | `billz_sales` |
+| Didox (25.12, its button shows once Didox is connected) | `didox_documents` |
 | SAP + 1C | also `supplier_debt_compare` (with the `.xlsx` in Uzbek and Russian) |
 | Billz + SAP | also `billz_sap_check` — which shop cheques aren't in SAP, by number (15.10.2026) |
 | always | `data_sources` (which systems are connected, how fresh) |
