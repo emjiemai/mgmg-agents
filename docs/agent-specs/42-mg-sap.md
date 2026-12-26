@@ -253,7 +253,8 @@ server, only without returns.
 **The same day, program 7 on the real SAP: READY.** An invoice opened by itself does show its numbers; a draft credit memo takes a batch number and a sold
 serial number and shows the watch as the one SAP knows; no trial payment draft of earlier sales was left. In the office since 11:50, so returns are live
 (Murod's, made after ↩️ was pressed at 10:57). With the pretend SAP set to just this: 92 more random days, 142 returns and 122 exchanges, all right.
-Still to be seen on the real SAP: the first real return and the first real exchange (each waits for its ✅).
+Still to be seen on the real SAP: the first real watch, return and exchange. Since 26.12 none of them waits for ✅ (the owner: «ha, Garminda ham olib tashla»; `serial_checked`, `back_checked`, `swap_checked`
+set in `mg_gate_switch`, audit row `first_ones_wait_no_more`); the read-back and `wrong` → all off stay.
 
 **A trial payment draft could stay in SAP** (found by those days, in every program since 23.12): the line goes down exactly while the trial draft is made or
 deleted → it stayed, even beside the real payment, and somebody could have pressed Add on it. Program 7: every look first takes out a trial draft with
@@ -261,7 +262,7 @@ exactly this receipt's mark (`MG-12 P1`), and no real payment goes in while one 
 
 **How to start** (done 24.12 up to (4)). (1) The new `mg-sales-gate.mjs` (program 7) on the office computer, restart; (2) `node .\mg-sales-gate.mjs --try-return --self-signed`: makes the third saved search, looks how
 colleagues' credit memos and refunds are kept, then tries both as drafts (`MG-TRY`, deleted): READY; (3) MG's roles as above; (4) accounting agrees; `/mgsotuv` → ↩️ → tick who may → ▶️;
-(5) the first return, later the first exchange: accounting looks, ✅.
+(5) the first return, later the first exchange: accounting looks (✅ not needed since 26.12).
 
 ## Primus: MG's second division (24.12, `integrations/mg_shop/division.py`; goods in and sales as drafts on since 24.12, everything else since 26.12)
 
