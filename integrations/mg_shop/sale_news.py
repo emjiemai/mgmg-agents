@@ -12,7 +12,7 @@ times in all. The sums go to the people of ``MG_SALE_NEWS_ROLES`` only (empty = 
 the buyer's name stays in MG. These messages don't count towards the day's message budget (``budget.NOT_COUNTED``): a good day
 in the shop must not push the manager's own task reminders to the next morning.
 
-Primus's receipts (2026-12-24, ``division.py``) go to the roles of ``MG_PRIMUS_SALE_NEWS_ROLES``, and to nobody while it is empty.
+Primus's receipts (2026-12-24, ``division.py``) go to the roles of ``MG_PRIMUS_SALE_NEWS_ROLES``: the Garmin manager too, for now (the owner, 26.12).
 """
 
 from __future__ import annotations

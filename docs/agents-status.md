@@ -136,6 +136,7 @@ shared Verifix, kept copy, warm 08–21, gzip, WOFF2 fonts).
 
 **Garmin stock (2026-10-27):** `/qoldiq` and the analyst's `garmin_stock_list` — every product left, pieces per warehouse, Excel; no buying advice.
 
+- 2026-12-26 (2): MG Primus — 💵 🧾 📦 🔢 ↩️ all on since 15:22 without a trial (the owner), returns only by Murod, sale messages to the Garmin manager; no Primus sale yet, the first one is to be looked at in SAP.
 - 2026-12-24 (5): the Boss's own Claude reads the data (`api/claude_door.py`, `POST /mcp`, spec 43), read only; waits for the key to be copied into the Boss's connector.
 - 2026-12-24 (4): MG Primus — prices from SAP's list × Kapitalbank's rate (`mg_shop/prices.py`, office program 9, spec 42 «Prices from SAP»), 💲 off.
 - 2026-12-24 (3): MG ↔ SAP for the Primus division (`mg_shop/division.py`, schema `mg_primus`, `/mgkirim_primus`, `/mgsotuv_primus`, spec 42 «Primus»): opening stock in (251 goods) and sales as drafts on since 24.12 16:42; waits for prices (`mg-sap-look.mjs --prices` looks for them in SAP), the first test sale and the owner's decisions (customer, warehouses 14 / 15).

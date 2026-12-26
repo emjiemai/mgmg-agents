@@ -18661,7 +18661,9 @@ def test_mg_primus_1224() -> None:
     fields = type(settings).model_fields
     check("every setting it names exists, and none is shared", ([f for d in division.ALL for f in d.fields.values() if f not in fields], len({f for d in division.ALL for f in d.fields.values()})), ([], 11))
     env = (root / "render.yaml").read_text(encoding="utf-8")
-    check_true("they are in render.yaml, typed by hand; Primus's sale messages go to nobody by default", all(f"- key: {PR.env(x)}\n        sync: false" in env for x in PR.fields) and fields["mg_primus_sale_news_roles"].default == "")
+    check_true("they are in render.yaml, typed by hand", all(f"- key: {PR.env(x)}\n        sync: false" in env for x in PR.fields if x != "news_roles"))
+    check_true("Primus's sale messages: to Murod aka for now, as Garmin's (the owner, 26.12)", f"- key: {PR.env('news_roles')}\n        value: garmin_manager\n" in env
+               and {fields[d.fields["news_roles"]].default for d in division.ALL} == {"garmin_manager"})
     kept = division.Own(float)
     kept.here = 5.0
     with division.use(PR):

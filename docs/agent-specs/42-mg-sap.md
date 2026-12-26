@@ -263,7 +263,7 @@ exactly this receipt's mark (`MG-12 P1`), and no real payment goes in while one 
 colleagues' credit memos and refunds are kept, then tries both as drafts (`MG-TRY`, deleted): READY; (3) MG's roles as above; (4) accounting agrees; `/mgsotuv` → ↩️ → tick who may → ▶️;
 (5) the first return, later the first exchange: accounting looks, ✅.
 
-## Primus: MG's second division (24.12, `integrations/mg_shop/division.py`; goods in and sales as drafts on since 24.12, the other switches off)
+## Primus: MG's second division (24.12, `integrations/mg_shop/division.py`; goods in and sales as drafts on since 24.12, everything else since 26.12)
 
 The owner: «we need to build for Primus too. sklad nomerlari: primus: 01 07 08», with the accounts from Shaxzod. MG was split the same day
 (read at 644067b): one address, two databases. Shops, goods, stock, customers, employees and receipt numbers are apart, and Primus has one
@@ -273,10 +273,12 @@ shop, «Primus», whose receipts start at №1 again.
 
 | | Garmin | Primus |
 | --- | --- | --- |
-| Settings | `MG_SHOP_LOGIN` / `_PASSWORD`, `MG_SAP_WAREHOUSES`, `MG_SAP_CARD_CODE`, `MG_SALE_NEWS_ROLES` | `MG_PRIMUS_LOGIN` / `_PASSWORD`, `MG_PRIMUS_SAP_WAREHOUSES`, `MG_PRIMUS_SAP_CARD_CODE`, `MG_PRIMUS_SALE_NEWS_ROLES` (empty = nobody); `MG_SHOP_URL` is shared |
+| Settings | `MG_SHOP_LOGIN` / `_PASSWORD`, `MG_SAP_WAREHOUSES`, `MG_SAP_CARD_CODE`, `MG_SALE_NEWS_ROLES` | `MG_PRIMUS_LOGIN` / `_PASSWORD`, `MG_PRIMUS_SAP_WAREHOUSES`, `MG_PRIMUS_SAP_CARD_CODE`, `MG_PRIMUS_SALE_NEWS_ROLES` (`garmin_manager` too since 26.12); `MG_SHOP_URL` is shared |
 | Tables | `mg_gate` … in `public` | the same names in the schema `mg_primus` (`db.own_tables`: `SET LOCAL search_path`, per transaction). One of them missing → nothing is read or written, never Garmin's instead |
 | Mark in SAP | `MG-12`, `MG-12-R`, `MG-12 P1` | `MGP-12`, `MGP-12-R`, `MGP-12 P1`; a CHECK in each table refuses the other's mark |
 | Admin Bot | `/mgkirim`, `/mgsotuv` | `/mgkirim_primus`, `/mgsotuv_primus` (buttons `mgip:`, `mggp:`) |
+
+**Switched on without a trial (26.12, 15:22).** The owner in chat: «hozir hammasini "trial"siz yoqib qoy menga shunaqa deyishdi»; returns «faqat Murod akaga», messages to Murod aka «hozircha». All five switches from the same moment with their `…_checked` already true, so no first sale, payment, return or exchange waits for ✅. Written straight into `mg_primus.mg_gate_switch` (one transaction, audit row `switch_all_on`), because the buttons always start with one. No Primus receipt existed yet, and nothing of Primus has been on the real SAP. What still guards it: the trial payment draft of the office program, the read-back of every document, `wrong` → all of Primus off. Murod is an owner in MG, and an owner has the same user id in both divisions (`mirrorOwners`), so the id ticked at Garmin is the right one here.
 
 No query, rule or safeguard was written twice: goods in, drafts, returns, real invoices, payments, batch and serial numbers, exchanges are the
 same code. Each division has its own first-one-waits-for-✅ and its own brake: `wrong` at Primus doesn't stop Garmin.
@@ -496,7 +498,7 @@ sales on credit, gift cards, cashback, a named customer, a seller not in SAP, of
 | `MG_PRIMUS_LOGIN` / `MG_PRIMUS_PASSWORD` | | a user made **inside Primus** (role Manager), never the owner's |
 | `MG_PRIMUS_SAP_WAREHOUSES` | `Primus=01,07,08` | never in `MG_SAP_WAREHOUSES` |
 | `MG_PRIMUS_SAP_CARD_CODE` | `CP00425` | Primus's walk-in customer |
-| `MG_PRIMUS_SALE_NEWS_ROLES` | | roles that hear of every Primus sale; empty = nobody |
+| `MG_PRIMUS_SALE_NEWS_ROLES` | `garmin_manager` | roles that hear of every Primus sale (the owner, 26.12: Murod aka for now); empty = nobody |
 
 ## Questions before anything is posted (for the owner, accounting, the SAP partner)
 

@@ -230,7 +230,7 @@ envVarGroups:
       - key: MG_SAP_CARD_CODE
         sync: false
       # MG's Primus division (2026-12-24, mg_shop/division.py): same address, its own user, warehouses
-      # ("Primus=01,07,08") and SAP customer; the roles that hear of every sale (empty = nobody).
+      # ("Primus=01,07,08") and SAP customer; the roles that hear of every sale (the owner, 26.12: Murod aka for now).
       - key: MG_PRIMUS_LOGIN
         sync: false
       - key: MG_PRIMUS_PASSWORD
@@ -240,7 +240,7 @@ envVarGroups:
       - key: MG_PRIMUS_SAP_CARD_CODE
         sync: false
       - key: MG_PRIMUS_SALE_NEWS_ROLES
-        sync: false
+        value: garmin_manager
       # Which of Kapitalbank's rates turns SAP's dollar and euro prices into so'm (mg_shop/prices.py): empty = sell; or buy.
       - key: MG_PRIMUS_RATE
         sync: false

@@ -174,7 +174,7 @@ class Settings(BaseSettings):
     mg_primus_sap_warehouses: str = ""           # "Primus=01,07,08"; none that Garmin's setting has
     mg_primus_sap_card_code: str = ""
     mg_primus_rate: str = "sell"                 # Kapitalbank's rate for SAP's dollar / euro prices: sell or buy (mg_shop/prices.py)
-    mg_primus_sale_news_roles: str = ""          # who hears of every Primus receipt at once; empty = nobody
+    mg_primus_sale_news_roles: str = "garmin_manager"   # who hears of every Primus receipt at once (the owner, 26.12: Murod aka for now); empty = nobody
 
     # --- Billz → SAP check (agents/billz-sap-check, 2026-10-03) ---
     # Every shop cheque must reach SAP as an A/R invoice the same day. The SAP
