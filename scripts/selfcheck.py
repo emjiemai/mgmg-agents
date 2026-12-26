@@ -1722,7 +1722,7 @@ def test_client_feedback() -> None:
 
     original_submit = feedback.submit
     feedback.submit = fake_submit
-    feedback_page._recent.clear()
+    feedback_page._recent.clear(), feedback_page._everybody.clear()
     client = TestClient(api_app.app)
     try:
         page = client.get("/f")
@@ -1785,7 +1785,7 @@ def test_client_feedback() -> None:
         en_ok = client.post("/f/garmin", data={"branch": "minor", "message": "Broken watch", "lang": "en"})
         check_true("thanks in English, back to the same page", "Thank you!" in en_ok.text and "/f/garmin?lang=en" in en_ok.text)
         check("...and the language reaches the Director", submitted[-1].lang, "en")
-        feedback_page._recent.clear()
+        feedback_page._recent.clear(), feedback_page._everybody.clear()
 
         submitted.clear()
         bot = client.post("/f", data={"branch": "vuzgorodok", "message": "spam", "website": "http://x"})
@@ -1800,12 +1800,12 @@ def test_client_feedback() -> None:
             raise RuntimeError("db down")
 
         feedback.submit = broken_submit
-        feedback_page._recent.clear()
+        feedback_page._recent.clear(), feedback_page._everybody.clear()
         down = client.post("/f", data={"branch": "vuzgorodok", "message": "Ёмон хизмат"})
         check_true("a failure says so and keeps the text", down.status_code == 503 and "Ёмон хизмат" in down.text)
     finally:
         feedback.submit = original_submit
-        feedback_page._recent.clear()
+        feedback_page._recent.clear(), feedback_page._everybody.clear()
 
     # ---- the printed card: red, white square, and exactly the right code
     url = "https://example.uz/f/garmin"
@@ -6368,13 +6368,14 @@ def test_employee_change_fields() -> None:
              (settings, "admin_bot_telegram_bot_token", settings.admin_bot_telegram_bot_token),
              (settings, "ops_manager_bot_telegram_bot_token", settings.ops_manager_bot_telegram_bot_token),
              (settings, "bots_frozen", settings.bots_frozen), (api_app, "log", api_app.log),
+             (settings, "admin_bot_admin_user_id", settings.admin_bot_admin_user_id),
              (api_app.org_admin, "handle_admin_callback", api_app.org_admin.handle_admin_callback),
              (api_app.org_ops_manager, "handle_update", api_app.org_ops_manager.handle_update)]
     try:
         settings.admin_bot_webhook_secret = SecretStr("adm1n-s3cret-long")
         settings.ops_manager_bot_webhook_secret = SecretStr("0ps-s3cret-long")
         settings.admin_bot_telegram_bot_token = settings.ops_manager_bot_telegram_bot_token = SecretStr("")
-        settings.bots_frozen = False
+        settings.bots_frozen, settings.admin_bot_admin_user_id = False, 5
         api_app.log = FakeLog()
         api_app.org_admin.handle_admin_callback = broken
         api_app.org_ops_manager.handle_update = broken
@@ -16364,7 +16365,7 @@ def test_hub_feed_1212() -> None:
           (broken["errors"], broken["problems"], broken["work"]["actionsTotal"]), (None, ["errors"], 111))
 
     # ---- the route: no key = no route; the right Bearer key only; never cached by a proxy
-    check_true("the route is registered", "/hub/feed" in {getattr(r, "path", "") for r in api_app.app.routes})
+    check("the route is registered", str(api_app.app.url_path_for("feed")), "/hub/feed")
     saved_secret, saved_cached = settings.hub_feed_secret, hub_feed.cached
 
     async def fake_cached():
@@ -19521,6 +19522,83 @@ def test_didox_1225() -> None:
     check("Uzbek Cyrillic", re.findall(r"(?<![\w{])(?!Didox|DIDOX|C\b)[A-Za-z]{3,}(?=[ «»:,.])", " ".join(re.findall(r'(?<=: ")[^"]+', words))), [])
 
 
+def test_security_1226() -> None:
+    """The security check of 26.12.2026: what the server tells and takes from somebody without a key."""
+    print("Security check 26.12")
+    import asyncio
+    import logging
+
+    from fastapi.testclient import TestClient
+    from pydantic import SecretStr
+    from starlette.requests import Request
+
+    from integrations.api import app as api_app
+    from integrations.api import feedback_page
+    from integrations.common.config import PROJECT_ROOT, settings
+    from integrations.org_bot import admin
+
+    client = TestClient(api_app.app, raise_server_exceptions=False)
+    check("no list of our addresses for a stranger", [client.get(p).status_code for p in ("/openapi.json", "/docs", "/redoc")], [404] * 3)
+
+    # ---- secrets stay out of the request log
+    hidden = {"/webhooks/telegram/admin/S3cret": "/webhooks/telegram/admin/***", "/webhooks/telegram/ops/S3cret": "/webhooks/telegram/ops/***",
+              "/webhooks/sap-push/S3cret": "/webhooks/sap-push/***", "/webhooks/sap-data/sales/S3cret": "/webhooks/sap-data/sales/***",
+              "/webhooks/sap-gateway-push/orders/S3cret": "/webhooks/sap-gateway-push/orders/***", "/webhooks/garmin-lead/S3cret": "/webhooks/garmin-lead/***",
+              "/backup/S3cret/f1": "/backup/***/f1", "/pulse/enter?t=S3cret": "/pulse/enter?***", "/db/tasks?q=S3cret": "/db/tasks?***",
+              "/health": "/health", "/webhooks/mg-gate": "/webhooks/mg-gate"}
+    check("a secret in an address is not written to the log", {p: api_app.hide_secrets(p) for p in hidden}, hidden)
+    paths = [r.path for r in api_app.app.routes if "{secret}" in getattr(r, "path", "")]
+    check_true("every address with a secret in it is covered", len(paths) >= 8 and not any(
+        "S3cret" in api_app.hide_secrets(p.replace("{secret}", "S3cret")) for p in paths))
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("1.1.1.1:1", "POST", "/webhooks/sap-push/S3cret", "1.1", 200), None)
+    check_true("uvicorn's own line goes through it", all(f.filter(record) for f in logging.getLogger("uvicorn.access").filters)
+               and record.getMessage() == '1.1.1.1:1 - "POST /webhooks/sap-push/*** HTTP/1.1" 200')
+
+    # ---- wrong keys
+    saved = [(settings, n, getattr(settings, n)) for n in ("garmin_leads_secret", "admin_bot_webhook_secret", "admin_bot_admin_user_id", "bots_frozen")]
+    saved.append((admin, "handle_admin_message", admin.handle_admin_message))
+    asked: list = []
+
+    async def took(message, run_id):
+        asked.append(message)
+        return "done"
+
+    try:
+        settings.garmin_leads_secret, settings.admin_bot_webhook_secret = SecretStr("right"), SecretStr("right")
+        settings.bots_frozen, admin.handle_admin_message = False, took
+        check("a secret with a letter outside ASCII is just wrong", client.post("/webhooks/garmin-lead/%C3%A9", json={}).status_code, 401)
+        update = {"message": {"from": {"id": 7}, "text": "/xodimlar"}}
+        settings.admin_bot_admin_user_id = 0
+        check("no admin set: Admin Bot obeys nobody", (client.post("/webhooks/telegram/admin/right", json=update).json(), asked), ({"status": "unauthorized"}, []))
+        settings.admin_bot_admin_user_id = 7
+        check("an admin set: it works", (client.post("/webhooks/telegram/admin/right", json=update).json(), len(asked)), ({"status": "done"}, 1))
+    finally:
+        for obj, name, value in saved:
+            setattr(obj, name, value)
+
+    # ---- the public complaint page
+    sent = 0
+
+    async def receive():
+        nonlocal sent
+        sent += 1
+        return {"type": "http.request", "body": b"x" * 65_536, "more_body": True}
+
+    got = asyncio.run(feedback_page._body(Request({"type": "http", "method": "POST", "headers": []}, receive)))
+    check("an endless form: 20 000 bytes are read, not all of it", (len(got), sent), (feedback_page.BODY_MAX, 1))
+    feedback_page._recent.clear(), feedback_page._everybody.clear()
+    try:
+        allowed = sum(feedback_page._allowed(f"10.0.0.{n}") for n in range(200))
+        check("made-up addresses don't get round the limit", allowed, feedback_page.RATE_LIMIT_ALL)
+    finally:
+        feedback_page._recent.clear(), feedback_page._everybody.clear()
+
+    # ---- versions with known holes don't come back
+    wanted = {"starlette": (1, 3, 1), "pillow": (13, 0, 0), "pyjwt[crypto]": (2, 15, 0), "python-dotenv": (1, 2, 2)}
+    lines = dict(re.findall(r"^([\w\[\]-]+)==([\d.]+)", (Path(PROJECT_ROOT) / "requirements.txt").read_text(encoding="utf-8"), re.M))
+    check_true("packages at or above their fixed versions", all(tuple(int(x) for x in lines[n].split(".")[:3]) >= v for n, v in wanted.items()))
+
+
 def main() -> int:
     """Run every check.
 
@@ -19627,6 +19705,7 @@ def main() -> int:
         test_mg_prices_1224,
         test_boss_claude_1224,
         test_didox_1225,
+        test_security_1226,
         test_report_day_and_absence_1112,
         test_politeness_days_off_announcements,
         test_ai_chat_and_sheet,

@@ -35,6 +35,8 @@ Run locally:
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 import secrets
 import traceback
 import uuid
@@ -69,7 +71,28 @@ app = FastAPI(
     version="1.0.0",
     docs_url=None,  # no public API docs on an internet-facing service
     redoc_url=None,
+    openapi_url=None,  # nor the list of addresses behind them (2026-12-26)
 )
+_SECRET_IN_PATH = re.compile(r"(/webhooks/(?:telegram/(?:admin|ops)|sap-push|sap-gateway-push/[^/?]+|sap-data/[^/?]+|garmin-lead)/|/backup/)[^/?]+")
+
+
+def hide_secrets(path: str) -> str:
+    """An address as the server's log may show it: no webhook secret, nothing after «?» (sign-in links, /db searches)."""
+    shown, asked, _ = path.partition("?")
+    return _SECRET_IN_PATH.sub(r"\1***", shown) + ("?***" if asked else "")
+
+
+class _QuietPaths(logging.Filter):
+    """uvicorn's request log goes to Render, where the webhook secrets stood in every line (2026-12-26)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) == 5:  # client, method, path, HTTP version, status
+            client, method, path, version, status = record.args
+            record.args = (client, method, hide_secrets(str(path)), version, status)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_QuietPaths())
 app.include_router(db_viewer.router)
 app.include_router(feedback_page.router)
 app.include_router(review_page.router)
@@ -329,6 +352,9 @@ async def admin_bot_webhook(secret: str, request: Request) -> dict[str, str]:
         ``{"status": ...}`` describing what was done.
     """
     if not _secret_ok(secret, settings.admin_bot_webhook_secret.get_secret_value(), "ADMIN_BOT_WEBHOOK_SECRET"):
+        return {"status": "unauthorized"}
+    if not settings.admin_bot_admin_user_id:  # without it the bot would obey whoever writes to it (2026-12-26)
+        log.error("ADMIN_BOT_ADMIN_USER_ID is not set — Admin Bot obeys nobody")
         return {"status": "unauthorized"}
 
     if settings.bots_frozen:
@@ -648,4 +674,4 @@ def _secret_ok(provided: str, expected: str, setting_name: str) -> bool:
     if not expected or expected.startswith("["):
         log.error("{} is not configured — rejecting all webhook calls", setting_name)
         return False
-    return secrets.compare_digest(provided, expected)
+    return secrets.compare_digest(provided.encode(), expected.encode())  # bytes: a letter outside ASCII is a wrong secret, not a crash

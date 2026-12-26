@@ -399,6 +399,8 @@ A2, A3, A4, B1, B2, B4, E1, F2 — the Lead Agent, resumed 2026-09-30). Goal:
   (`director_clarifications`); never asks "which system?" or for a period.
 
 ## Open items
+- **Security check 26.12** (`docs/security-review-2026-12-26.md`: what was fixed). This repository can be read by anyone (making it private needs the owner's yes): no figures, phones,
+  passwords or **unfixed weaknesses** in any commit. A new address with a secret in it goes into `app._SECRET_IN_PATH` (selfcheck looks).
 - **Plan status (04.12):** code is ahead of `docs/plans/2026-11-09-new-specs-plan.md` (F1 in 4 days vs 6–8, AIPRO
   ≈ 2 weeks vs 5–6, OMAI ≈ 3 weeks vs 5–7, the Boss's 4-week duties plan built on 02.11). Behind on formal
   acceptance (`docs/it-instruction-2026-10.md`): Ф0 security is by hand and not done (MFA, the owner as main admin,

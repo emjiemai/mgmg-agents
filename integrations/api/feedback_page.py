@@ -65,6 +65,9 @@ router = APIRouter(prefix="/f", include_in_schema=False)
 
 RATE_LIMIT = 5
 RATE_WINDOW_SECONDS = 600
+RATE_LIMIT_ALL = 40        # from everybody together: an address can be made up (X-Forwarded-For), 2026-12-26
+BODY_MAX = 20_000          # bytes read from a posted form; the rest is never taken into memory
+_everybody: deque[float] = deque()
 _recent: dict[str, deque[float]] = defaultdict(deque)
 
 _HEADERS = {
@@ -385,15 +388,31 @@ def _client_address(request: Request) -> str:
 
 
 def _allowed(address: str) -> bool:
-    """At most RATE_LIMIT posts per window from one address (memory only)."""
+    """At most RATE_LIMIT posts per window from one address, RATE_LIMIT_ALL from all of them (memory only)."""
     now = time.monotonic()
+    while _everybody and now - _everybody[0] > RATE_WINDOW_SECONDS:
+        _everybody.popleft()
+    if len(_everybody) >= RATE_LIMIT_ALL:
+        log.warning("Complaint page: more than {} posts in {} s, refused", RATE_LIMIT_ALL, RATE_WINDOW_SECONDS)
+        return False
     times = _recent[address]
     while times and now - times[0] > RATE_WINDOW_SECONDS:
         times.popleft()
     if len(times) >= RATE_LIMIT:
         return False
     times.append(now)
+    _everybody.append(now)
     return True
+
+
+async def _body(request: Request) -> bytes:
+    """The posted form, at most BODY_MAX bytes: whoever sends 100 MB must not fill the server's 512."""
+    got = bytearray()
+    async for chunk in request.stream():
+        got += chunk
+        if len(got) >= BODY_MAX:
+            break
+    return bytes(got[:BODY_MAX])
 
 
 def _show_form(request: Request, place: str, lang: str | None, fixed: str | None = None) -> Response:
@@ -450,7 +469,7 @@ async def _submit(request: Request, place: str, fixed: str | None = None) -> Res
     if not settings.feedback_enabled:
         return Response(status_code=404)
 
-    body = (await request.body())[:20_000].decode("utf-8", errors="replace")
+    body = (await _body(request)).decode("utf-8", errors="replace")
     form = {key: values[0] for key, values in parse_qs(body, keep_blank_values=True).items()}
     if fixed:
         form["branch"] = fixed  # the page's own branch, whatever was posted
